@@ -294,6 +294,39 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public void Previewing_an_image_does_not_keep_the_file_open()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-preview-handle");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "photo.png");
+            File.WriteAllBytes(image, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            chat.OfferTransfer("node-a", "photo.png", image);
+            var transfer = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+
+            // Deleting right after the preview starts must not hit an open handle: Windows refuses
+            // to delete a file another process still has open.
+            File.Delete(image);
+            Assert.False(File.Exists(image), "the preview kept the image file open");
+
+            // The thumbnail was decoded from memory, so it is still shown after the file is gone.
+            PumpUntil(() => transfer.Thumbnail is not null);
+            Assert.NotNull(transfer.Thumbnail);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
     public void Opening_a_conversation_scrolls_to_its_newest_item()
     {
         using var chat = new RecordingChat();
@@ -377,6 +410,17 @@ public class MainWindowTests
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs(Avalonia.Threading.DispatcherPriority.Background);
         }
+    }
+
+    /// <summary>Pumps the dispatcher until the condition holds (the background decode is a Task.Run).</summary>
+    private static void PumpUntil(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++)
+        {
+            Pump();
+            Thread.Sleep(10);
+        }
+        Pump();
     }
 
     private static ChatMessage Incoming(string peerNodeId, string text) => new()

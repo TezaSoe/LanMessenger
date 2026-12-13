@@ -69,22 +69,20 @@ public partial class TransferViewModel : ObservableObject
 
     partial void OnSavedPathChanged(string? value) => LoadThumbnail(value);
 
-    /// <summary>Small image preview for picture transfers; decoded off the UI thread.</summary>
+    /// <summary>
+    /// Small image preview for picture transfers. The file is read into memory and closed before the
+    /// decode runs off the UI thread, so no handle is held that would block deleting the image.
+    /// </summary>
     private async void LoadThumbnail(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            return;
-        if (!new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
+        var bytes = ImagePreview.ReadBytes(path);
+        if (bytes is null)
             return;
         try
         {
-            var bytes = await File.ReadAllBytesAsync(path);
-            var bitmap = await Task.Run(() =>
-            {
-                using var stream = new MemoryStream(bytes);
-                return Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 160);
-            });
-            Thumbnail = bitmap;
+            var bitmap = await Task.Run(() => ImagePreview.Decode(bytes));
+            if (bitmap is not null)
+                Thumbnail = bitmap;
         }
         catch { /* a broken image keeps the plain file row */ }
     }
