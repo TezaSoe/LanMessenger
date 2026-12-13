@@ -28,6 +28,12 @@ public sealed class MessengerOptions
     /// <summary>How long a file download may receive no data before it fails with "Sender did not respond".</summary>
     public TimeSpan TransferStallTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long the farewell broadcast may take while quitting; quitting must not hang.</summary>
+    public TimeSpan ByeTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Upper bound for stopping the hub host while quitting.</summary>
+    public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Clock behind heartbeats, peer expiry, offer expiry and outbox retries; tests supply a fake.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 

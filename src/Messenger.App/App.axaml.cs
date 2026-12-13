@@ -25,6 +25,8 @@ public partial class App : Application
     private IDisposable? _activationSubscription;
     private bool _trayAvailable;
     private TrayIcon? _tray;
+    private bool _shutdownStarted;
+    private bool _shutdownComplete;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -104,15 +106,20 @@ public partial class App : Application
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
 
-            desktop.Exit += async (_, _) =>
+            // Quitting must finish before the Avalonia/NSApplication lifetime ends: an async void
+            // Exit handler can be cut off mid-teardown by process exit, which leaves timers and
+            // sockets touching the network while macOS tears the app down.
+            desktop.ShutdownRequested += (_, e) =>
             {
-                _activationSubscription?.Dispose();
+                if (_shutdownComplete)
+                    return;
+                e.Cancel = true;
+                _ = ShutdownAsync(desktop);
+            };
+            desktop.Exit += (_, _) =>
+            {
                 _activationLog?.Dispose();
-                if (_node is not null)
-                    await _node.DisposeAsync();
-                if (_instanceServer is not null)
-                    await _instanceServer.DisposeAsync();
-                _instanceLock?.Dispose();
+                _activationLog = null;
             };
 
             await viewModel.InitializeAsync();
@@ -128,6 +135,64 @@ public partial class App : Application
             _instanceLock = null;
             ShowStartupError(desktop, ex, hubPort, window);
         }
+    }
+
+    /// <summary>
+    /// One ordered, bounded teardown: detach activation, stop discovery (timers, then one BYE),
+    /// dispose the hub/host, then release the IPC server and the lock. Only then is the lifetime
+    /// allowed to close, so no timer or socket is left running during process exit.
+    /// </summary>
+    private async Task ShutdownAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (_shutdownStarted)
+            return;
+        _shutdownStarted = true;
+        var log = _activationLogger;
+        log?.LogInformation("Shutdown: requested.");
+
+        if (_tray is not null)
+            _tray.IsVisible = false;
+        _tray = null;
+
+        var work = Task.Run(async () =>
+        {
+            _activationSubscription?.Dispose();
+            _activationSubscription = null;
+            log?.LogInformation("Shutdown: activation and reopen handling detached.");
+
+            if (_node is not null)
+            {
+                await _node.DisposeAsync().ConfigureAwait(false);
+                _node = null;
+                log?.LogInformation("Shutdown: node disposed; discovery, hub and host are stopped.");
+            }
+
+            if (_instanceServer is not null)
+            {
+                await _instanceServer.DisposeAsync().ConfigureAwait(false);
+                _instanceServer = null;
+                log?.LogInformation("Shutdown: instance server stopped.");
+            }
+
+            _instanceLock?.Dispose();
+            _instanceLock = null;
+            log?.LogInformation("Shutdown: instance lock released.");
+        });
+
+        // A shutdown step that never returns must not leave the app impossible to quit.
+        var finished = await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+        if (finished != work)
+        {
+            log?.LogWarning("Shutdown: still running after 10 s; closing the lifetime anyway.");
+        }
+        else if (work.IsFaulted)
+        {
+            log?.LogError(work.Exception, "Shutdown: failed; closing the lifetime anyway.");
+        }
+
+        log?.LogInformation("Shutdown: complete; closing the application lifetime.");
+        _shutdownComplete = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.Shutdown());
     }
 
     private static void ShowStartupError(IClassicDesktopStyleApplicationLifetime desktop, Exception exception,

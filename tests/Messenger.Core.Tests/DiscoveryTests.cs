@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Messenger.Core.Discovery;
 using Messenger.Core.Hosting;
 using Messenger.Core.Models;
 using Messenger.Core.Networking;
@@ -136,5 +137,63 @@ public class DiscoveryTests
         Assert.Null(LocalNetworkAccess.HintFor(new HttpRequestException("Connection refused",
             new SocketException((int)SocketError.ConnectionRefused)), onMacOS: true));
         Assert.Null(LocalNetworkAccess.HintFor(new TimeoutException("Sender did not respond."), onMacOS: true));
+    }
+
+    [Fact]
+    public async Task Quitting_stops_the_heartbeat_and_the_last_packet_is_one_BYE()
+    {
+        await using var cluster = new TestCluster();
+        using var listener = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var auth = new Messenger.Core.Security.LanKeyAuthenticator(null);
+        var listenerPort = ((IPEndPoint)listener.Client.LocalEndPoint!).Port;
+
+        var options = new MessengerOptions
+        {
+            UserName = "Quitter",
+            HubPort = TestCluster.NextHubPort(),
+            DiscoveryPort = TestCluster.NextDiscoveryPort(),
+            DataDirectory = Path.Combine(cluster.Root, "quitter"),
+            DownloadDirectory = Path.Combine(cluster.Root, "quitter", "Downloads"),
+            EnableBroadcast = false,
+            HeartbeatInterval = TimeSpan.FromMilliseconds(200)
+        };
+        options.UnicastTargets.Add($"127.0.0.1:{listenerPort}");
+
+        var node = await MessengerNode.CreateAsync(options);
+        var hello = await ReceiveAnnouncementAsync(listener, auth, TimeSpan.FromSeconds(5));
+        Assert.NotNull(hello);
+        Assert.Equal("hello", hello!.Type);
+
+        await node.DisposeAsync();
+        // A second stop (the app path may call it again) must not repeat the farewell broadcast.
+        await node.DisposeAsync();
+
+        var afterQuit = new List<DiscoveryAnnouncement>();
+        while (await ReceiveAnnouncementAsync(listener, auth, TimeSpan.FromMilliseconds(700)) is { } packet)
+            afterQuit.Add(packet);
+
+        var bye = Assert.Single(afterQuit, packet => packet.Type == "bye");
+        Assert.Equal("Quitter", bye.UserName);
+        var byeIndex = afterQuit.FindIndex(packet => packet.Type == "bye");
+        // Anything read earlier may still be a heartbeat that was in flight; nothing may follow the BYE.
+        for (var i = byeIndex + 1; i < afterQuit.Count; i++)
+            Assert.NotEqual("hello", afterQuit[i].Type);
+    }
+
+    private static async Task<DiscoveryAnnouncement?> ReceiveAnnouncementAsync(UdpClient listener,
+        Messenger.Core.Security.LanKeyAuthenticator auth, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            var received = await listener.ReceiveAsync(cts.Token);
+            return DiscoveryPacketCodec.TryDecode(received.Buffer, auth, out var announcement)
+                ? announcement
+                : null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
     }
 }

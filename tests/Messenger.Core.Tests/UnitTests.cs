@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Messenger.Core.Diagnostics;
 using Messenger.Core.Discovery;
 using Messenger.Core.Instance;
 using Messenger.Core.Security;
@@ -335,5 +337,30 @@ public class UnitTests
         Assert.Contains("older LAN Messenger", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("single-instance", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("quit", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Log_files_roll_at_the_size_limit_and_only_the_newest_are_kept()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "messenger-log-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var provider = new FileLoggerProvider(directory, maxFileBytes: 2 * 1024, maxFiles: 3))
+            {
+                var logger = provider.CreateLogger("Messenger.Core.Tests");
+                for (var i = 0; i < 300; i++)
+                    logger.LogInformation("{Index} {Filler}", i, new string('x', 200));
+            }
+
+            var files = Directory.GetFiles(directory, "messenger-*.log");
+            Assert.InRange(files.Length, 2, 3);
+            Assert.All(files, file =>
+                Assert.True(new FileInfo(file).Length <= 4 * 1024,
+                    $"{Path.GetFileName(file)} is {new FileInfo(file).Length} bytes; the size cap did not roll it"));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 }

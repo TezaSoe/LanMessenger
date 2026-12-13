@@ -108,8 +108,10 @@
         </Border>
 
         <Grid Grid.Row="1">
+          <!-- No auto-scroll on selection: clicking Accept inside a transfer card must not scroll
+               the list to that item. The window's own follow-the-bottom logic handles scrolling. -->
           <ListBox x:Name="MessageList" ItemsSource="{Binding Timeline}" Margin="8"
-                   Background="Transparent">
+                   AutoScrollToSelectedItem="False" Background="Transparent">
             <ListBox.DataTemplates>
               <DataTemplate x:DataType="vm:MessageViewModel">
                 <Border Margin="4" Padding="10" CornerRadius="8"

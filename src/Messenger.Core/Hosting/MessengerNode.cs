@@ -110,6 +110,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
 
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Information);
+        // The outbox query runs every 10 s; SQL and request tracing would bury our own events.
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.Logging.AddProvider(new FileLoggerProvider(options.LogDirectory));
 
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenAnyIP(options.HubPort));
@@ -238,11 +241,39 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         if (_stopped)
             return;
         _stopped = true;
-        await Discovery.StopAsync().ConfigureAwait(false);
-        await Messaging.DisposeAsync().ConfigureAwait(false);
-        await Transfers.DisposeAsync().ConfigureAwait(false);
-        await Connections.DisposeAsync().ConfigureAwait(false);
-        await _app.StopAsync().ConfigureAwait(false);
+
+        // Deterministic quit: discovery first (timers stopped, one bounded BYE), then the message
+        // and transfer services, then the hub host. Each step is logged so a slow or racing quit
+        // can be read back from the log file with timestamps.
+        var log = _app.Logger;
+        log.LogInformation("Shutdown: node stopping");
+        try
+        {
+            await Discovery.StopAsync().ConfigureAwait(false);
+            log.LogInformation("Shutdown: discovery stopped");
+
+            await Messaging.DisposeAsync().ConfigureAwait(false);
+            await Transfers.DisposeAsync().ConfigureAwait(false);
+            await Connections.DisposeAsync().ConfigureAwait(false);
+            log.LogInformation("Shutdown: messaging, transfers and connections stopped");
+
+            using var timeout = new CancellationTokenSource(Options.ShutdownTimeout);
+            try
+            {
+                await _app.StopAsync(timeout.Token).ConfigureAwait(false);
+                log.LogInformation("Shutdown: hub host stopped");
+            }
+            catch (OperationCanceledException)
+            {
+                log.LogWarning("Shutdown: hub host stop timed out after {Timeout}", Options.ShutdownTimeout);
+            }
+
+            log.LogInformation("Shutdown: node stopped");
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Shutdown: node stop failed");
+        }
     }
 
     public async ValueTask DisposeAsync()

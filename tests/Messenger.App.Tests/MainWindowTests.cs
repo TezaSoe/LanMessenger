@@ -379,6 +379,64 @@ public class MainWindowTests
         Assert.False(indicator.IsVisible);
     }
 
+    [AvaloniaFact]
+    public void Accepting_a_transfer_keeps_the_timeline_at_the_bottom()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        for (var i = 0; i < 40; i++)
+            chat.Deliver(Incoming("node-a", $"message {i} with enough text to take a row of its own"));
+
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        var scroll = FindScrollViewer(window)!;
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-accept-scroll");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "holiday.png");
+            File.WriteAllBytes(image, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+
+            var offer = chat.OfferIncoming("node-a", "holiday.png");
+            Pump();
+            var transfer = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+            Assert.True(transfer.IsOfferPending);
+            AssertTimelineAtBottom(scroll, "before Accept");
+
+            // Accepting swaps the answer buttons for a progress bar: the item changes height in place.
+            transfer.AcceptCommand.Execute(null);
+            PumpUntil(() => !transfer.IsOfferPending);
+            Pump();
+            AssertTimelineAtBottom(scroll, "after Accept");
+
+            chat.Report(offer, "downloading", 512);
+            Pump();
+            AssertTimelineAtBottom(scroll, "during the download");
+
+            // Completion adds the thumbnail, so the item grows while the newest row is on screen.
+            chat.Report(offer, "completed", 4096, image);
+            PumpUntil(() => transfer.Thumbnail is not null);
+            Pump();
+            AssertTimelineAtBottom(scroll, "after completion with a thumbnail");
+            Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    private static void AssertTimelineAtBottom(Avalonia.Controls.ScrollViewer scroll, string step)
+    {
+        var maxOffset = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        Assert.True(Math.Abs(scroll.Offset.Y - maxOffset) <= 2,
+            $"the timeline jumped at {step}: offset={scroll.Offset.Y}, max={maxOffset}, " +
+            $"extent={scroll.Extent.Height}, viewport={scroll.Viewport.Height}");
+    }
+
     [Fact]
     public void The_timeline_follows_new_items_only_from_near_the_bottom()
     {
@@ -488,6 +546,39 @@ public class MainWindowTests
                 State = "offered",
                 TotalBytes = 1024,
                 LocalPath = localPath
+            });
+
+        public TransferProgress OfferIncoming(string peerNodeId, string fileName)
+        {
+            var transfer = new TransferProgress
+            {
+                TransferId = Guid.NewGuid(),
+                PeerName = "Alice",
+                PeerNodeId = peerNodeId,
+                IsIncoming = true,
+                FileName = fileName,
+                State = "offered",
+                TotalBytes = 4096
+            };
+            FileOfferReceived?.Invoke(this, new FileOfferDto
+            {
+                TransferId = transfer.TransferId,
+                FromNodeId = peerNodeId,
+                FromName = "Alice",
+                Title = fileName,
+                Files = [],
+                TotalBytes = transfer.TotalBytes
+            });
+            return transfer;
+        }
+
+        public void Report(TransferProgress transfer, string state, long bytesTransferred = 0,
+            string? localPath = null) =>
+            TransferProgressChanged?.Invoke(this, transfer with
+            {
+                State = state,
+                BytesTransferred = bytesTransferred,
+                LocalPath = localPath ?? transfer.LocalPath
             });
 
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,

@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private MainViewModel? _viewModel;
     private ScrollViewer? _scroll;
     private bool _openConversationAtTheEnd;
+    private bool _followingBottom = true;
 
     public MainWindow()
     {
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
         {
             // A different conversation was loaded: always start at the newest item.
             _openConversationAtTheEnd = true;
+            _followingBottom = true;
             ShowNewMessages(false);
             return;
         }
@@ -61,10 +63,39 @@ public partial class MainWindow : Window
             _scroll.ScrollChanged += OnScrollChanged;
     }
 
+    /// <summary>
+    /// A timeline item can grow or shrink without a new item being added: accepting a transfer swaps
+    /// buttons for a progress bar, a thumbnail arrives, a state label wraps. If the reader was at the
+    /// bottom, keep the view pinned there instead of letting the newest content slide out of sight.
+    /// </summary>
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_scroll is not null && AtBottom())
+        if (_scroll is null)
+            return;
+
+        if (e.OffsetDelta.Y < 0 && e.ExtentDelta.Y >= 0)
+            _followingBottom = AtBottom();
+
+        if (e.ExtentDelta.Y != 0 && _followingBottom)
+        {
+            PinToBottom();
+            return;
+        }
+
+        if (e.OffsetDelta.Y != 0 || e.ViewportDelta.Y != 0)
+            _followingBottom = AtBottom();
+        if (_followingBottom)
             ShowNewMessages(false);
+    }
+
+    private void PinToBottom()
+    {
+        if (_scroll is null)
+            return;
+        var maxOffset = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
+        if (Math.Abs(_scroll.Offset.Y - maxOffset) > 0.5)
+            _scroll.Offset = new Avalonia.Vector(_scroll.Offset.X, maxOffset);
+        ShowNewMessages(false);
     }
 
     private bool AtBottom() => _scroll is null ||
@@ -73,6 +104,7 @@ public partial class MainWindow : Window
     private void ScrollToEnd()
     {
         _openConversationAtTheEnd = false;
+        _followingBottom = true;
         ShowNewMessages(false);
         if (MessageList.ItemCount == 0)
             return;

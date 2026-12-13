@@ -26,6 +26,8 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
     private Task? _receiveLoop;
     private Task? _heartbeatLoop;
     private Task? _expiryLoop;
+    private IReadOnlyList<string> _localAddresses = [];
+    private int _stopped;
 
     public UdpDiscoveryService(MessengerOptions options, PeerRegistry peers, LanKeyAuthenticator auth,
         NodeIdentity identity, ILogger<UdpDiscoveryService> logger)
@@ -46,6 +48,8 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
         socket.EnableBroadcast = true;
         socket.Bind(new IPEndPoint(IPAddress.Any, _options.DiscoveryPort));
         _socket = socket;
+        // Enumerated once, at startup: quitting must not touch the network stack to build a packet.
+        _localAddresses = NetworkAddresses.LocalIPv4();
 
         _receiveLoop = Task.Run(() => ReceiveLoopAsync(socket, _cts.Token));
         _heartbeatLoop = Task.Run(() => HeartbeatLoopAsync(_cts.Token));
@@ -57,19 +61,37 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        if (_socket is null)
+        var socket = _socket;
+        if (socket is null || Interlocked.Exchange(ref _stopped, 1) == 1)
             return;
-        try
+
+        // Order matters for a clean quit: timers first (no heartbeat after the farewell), then one
+        // bounded BYE, then the socket and loops. Every step is logged with a timestamp.
+        _logger.LogInformation("Shutdown: discovery stopping; cancelling heartbeat and expiry timers");
+        await _cts.CancelAsync().ConfigureAwait(false);
+
+        _logger.LogInformation("Shutdown: sending BYE (timeout {Timeout})", _options.ByeTimeout);
+        var bye = CreateAnnouncement("bye");
+        using (var byeCts = new CancellationTokenSource(_options.ByeTimeout))
         {
-            await SendAsync("bye", null, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "BYE could not be sent");
+            try
+            {
+                await SendAnnouncementAsync(bye, null, byeCts.Token).ConfigureAwait(false);
+                _logger.LogInformation("Shutdown: BYE sent");
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning("Shutdown: BYE timed out after {Timeout}", _options.ByeTimeout);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Shutdown: BYE could not be sent");
+            }
         }
 
-        await _cts.CancelAsync().ConfigureAwait(false);
-        _socket.Close();
+        _socket = null;
+        socket.Close();
+        _logger.LogInformation("Shutdown: discovery socket closed");
         foreach (var loop in new[] { _receiveLoop, _heartbeatLoop, _expiryLoop })
         {
             if (loop is null)
@@ -80,33 +102,38 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
             catch (SocketException) { }
         }
         _peers.Expire(DateTimeOffset.MaxValue);
+        _logger.LogInformation("Shutdown: discovery stopped");
     }
 
-    public async Task SendAsync(string type, IEnumerable<IPEndPoint>? unicast, CancellationToken ct)
+    public Task SendAsync(string type, IEnumerable<IPEndPoint>? unicast, CancellationToken ct) =>
+        SendAnnouncementAsync(CreateAnnouncement(type), unicast, ct);
+
+    private DiscoveryAnnouncement CreateAnnouncement(string type) => new()
+    {
+        Type = type,
+        NodeId = _identity.NodeId,
+        UserName = _options.UserName,
+        HostName = PlatformInfo.HostName,
+        GroupName = _options.GroupName,
+        Os = PlatformInfo.OsName,
+        HubPort = _options.HubPort,
+        AppVersion = _options.AppVersion,
+        Addresses = _localAddresses,
+        TimestampUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+    };
+
+    private async Task SendAnnouncementAsync(DiscoveryAnnouncement announcement,
+        IEnumerable<IPEndPoint>? unicast, CancellationToken ct)
     {
         var socket = _socket;
         if (socket is null)
             return;
 
-        var announcement = new DiscoveryAnnouncement
-        {
-            Type = type,
-            NodeId = _identity.NodeId,
-            UserName = _options.UserName,
-            HostName = PlatformInfo.HostName,
-            GroupName = _options.GroupName,
-            Os = PlatformInfo.OsName,
-            HubPort = _options.HubPort,
-            AppVersion = _options.AppVersion,
-            Addresses = NetworkAddresses.LocalIPv4(),
-            TimestampUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-        };
-
         var bytes = DiscoveryPacketCodec.Encode(announcement, _auth);
         var targets = new List<IPEndPoint>();
         if (unicast is not null)
             targets.AddRange(unicast);
-        else if (type != "hello_ack")
+        else if (announcement.Type != "hello_ack")
         {
             if (_options.EnableBroadcast)
                 foreach (var broadcast in NetworkAddresses.BroadcastAddresses())
