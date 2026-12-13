@@ -30,6 +30,10 @@ public partial class TransferViewModel : ObservableObject
     public string PeerName { get; }
     public string PeerNodeId { get; }
     public bool IsIncoming { get; }
+
+    /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
+    public string Sender => IsIncoming ? PeerName : "You";
+
     public DateTimeOffset Timestamp { get; }
 
     [ObservableProperty]
@@ -91,8 +95,12 @@ public partial class TransferViewModel : ObservableObject
 
     public bool HasError => !string.IsNullOrEmpty(Error);
     public bool HasSavedPath => !string.IsNullOrEmpty(SavedPath);
-    public bool CanShowInFolder => IsIncoming && State == "completed" && HasSavedPath && File.Exists(SavedPath);
-    public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !File.Exists(SavedPath);
+
+    // A single file is saved as that file, a folder transfer as its folder: both are real.
+    private bool SavedPathExists => HasSavedPath && (File.Exists(SavedPath) || Directory.Exists(SavedPath));
+
+    public bool CanShowInFolder => IsIncoming && State == "completed" && SavedPathExists;
+    public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !SavedPathExists;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
     public bool IsOfferPending => IsIncoming && State == "offered";
     public bool CanCancel => IsIncoming && State is "offered" or "downloading";

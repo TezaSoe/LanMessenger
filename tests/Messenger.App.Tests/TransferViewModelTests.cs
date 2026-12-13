@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using Avalonia.Headless.XUnit;
+using Messenger.App.Services;
 using Messenger.App.ViewModels;
+using Messenger.App.Views;
 using Messenger.Core;
 using Messenger.Core.Hosting;
 using Messenger.Core.Hubs;
@@ -12,6 +15,155 @@ namespace Messenger.App.Tests;
 
 public class TransferViewModelTests
 {
+    [AvaloniaFact]
+    public void A_sent_transfer_is_labelled_You_and_carries_its_own_image_preview()
+    {
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-preview");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "preview.png");
+            File.WriteAllBytes(image, OnePixelPng);
+            using var chat = new TestChat();
+            var transfer = new TransferViewModel(chat, Guid.NewGuid(), "preview.png", "tayzarsoe", "node-b",
+                incoming: false, DateTimeOffset.Now);
+
+            // The sender's card is the outgoing one, so the progress feeds the local source path.
+            transfer.SavedPath = image;
+
+            Assert.Equal("You", transfer.Sender);
+            Assert.True(WaitFor(() => transfer.Thumbnail is not null),
+                "the sender's own image was not previewed");
+            Assert.False(transfer.CanShowInFolder, "a sent transfer must not offer Show in folder");
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void A_received_transfer_is_labelled_with_the_sender()
+    {
+        using var chat = new TestChat();
+        var transfer = new TransferViewModel(chat, Guid.NewGuid(), "photo.jpg", "Alice", "node-a",
+            incoming: true, DateTimeOffset.Now);
+
+        Assert.Equal("Alice", transfer.Sender);
+    }
+
+    [AvaloniaFact]
+    public void A_completed_file_kept_beside_another_can_be_shown_in_folder()
+    {
+        // "Keep both" saves "report (1).txt"; the card used to point at the folder, report the file
+        // as missing and hide "Show in folder" for a file that was right there.
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-keepboth");
+        try
+        {
+            var kept = Path.Combine(folder.FullName, "report (1).txt");
+            File.WriteAllText(kept, "both");
+            var launcher = new RecordingLauncher();
+            using var chat = new TestChat();
+            var transfer = new TransferViewModel(chat, Guid.NewGuid(), "report.txt", "Alice", "node-a",
+                incoming: true, DateTimeOffset.Now, launcher)
+            {
+                State = "completed",
+                SavedPath = kept
+            };
+
+            Assert.True(transfer.CanShowInFolder);
+            Assert.False(transfer.SavedFileMissing);
+
+            transfer.ShowSavedPathInFolderCommand.Execute(null);
+            Assert.Equal(kept, launcher.Revealed);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void A_completed_folder_transfer_can_be_shown_in_folder()
+    {
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-folder");
+        try
+        {
+            using var chat = new TestChat();
+            var transfer = new TransferViewModel(chat, Guid.NewGuid(), "Photos", "Alice", "node-a",
+                incoming: true, DateTimeOffset.Now)
+            {
+                State = "completed",
+                SavedPath = folder.FullName
+            };
+
+            Assert.True(transfer.CanShowInFolder);
+            Assert.False(transfer.SavedFileMissing);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    private static bool WaitFor(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            if (condition())
+                return true;
+            Thread.Sleep(10);
+        }
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        return condition();
+    }
+
+    private static byte[] OnePixelPng => Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+    private sealed class RecordingLauncher : IFileLauncher
+    {
+        public string? Revealed { get; private set; }
+        public void ShowInFolder(string path) => Revealed = path;
+    }
+
+    /// <summary>A chat service that does nothing; these tests only build view models.</summary>
+    private sealed class TestChat : IChatService, IDisposable
+    {
+#pragma warning disable CS0067
+        public PeerInfo Self => new() { NodeId = "self", UserName = "Me", HostName = "host", AppVersion = "1" };
+        public PeerRegistry Peers => null!;
+        public AppSettings Settings => null!;
+        public event EventHandler<PeerChange>? PeerChanged;
+        public event EventHandler<ChatMessage>? MessageReceived;
+        public event EventHandler<MessageStateChanged>? MessageStateChanged;
+        public event EventHandler<FileOfferDto>? FileOfferReceived;
+        public event EventHandler<TransferProgress>? TransferProgressChanged;
+#pragma warning restore CS0067
+
+        public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
+            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
+            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
+            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+        public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
+            IEnumerable<string> paths, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+        public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public void CancelTransfer(Guid transferId) { }
+        public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+
+        public void Dispose() { }
+    }
+
     [Fact]
     public void Accepting_an_offer_keeps_the_ui_thread_free_while_the_sender_is_contacted()
     {

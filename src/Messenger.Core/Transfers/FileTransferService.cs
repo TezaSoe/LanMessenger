@@ -179,7 +179,11 @@ public sealed class FileTransferService : IAsyncDisposable
         var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
         await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
 
-        Report(offer, offer.Title, 0, "offered");
+        Report(offer, offer.Title, 0, "offered",
+            localPath: files.Count == 1 && !offer.Files[0].RelativePath.Contains('/') &&
+                       !offer.Files[0].RelativePath.Contains('\\')
+                ? files[0].FullPath
+                : null);
 
         return offer;
     }
@@ -265,6 +269,7 @@ public sealed class FileTransferService : IAsyncDisposable
         var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName));
         Directory.CreateDirectory(destination);
         long totalReceived = 0;
+        string? savedPath = null;
 
         try
         {
@@ -302,10 +307,14 @@ public sealed class FileTransferService : IAsyncDisposable
                 }
 
                 File.Move(partial, target, overwrite: true);
+                savedPath = target;
                 Report(offer, relative, totalReceived, "completed", localPath: target);
             }
 
-            Report(offer, offer.Title, offer.TotalBytes, "completed", localPath: destination);
+            // One loose file is saved as that file, so the card reveals the file (with its conflict
+            // renamed name); a folder or several files only have the folder to point at.
+            Report(offer, offer.Title, offer.TotalBytes, "completed",
+                localPath: IsSingleFile(offer) ? savedPath ?? destination : FolderOf(plan, destination));
         }
         catch (OperationCanceledException)
         {
@@ -546,14 +555,33 @@ public sealed class FileTransferService : IAsyncDisposable
         }
     }
 
+    private static bool IsSingleFile(FileOfferDto offer) =>
+        offer.Files.Count == 1 &&
+        !offer.Files[0].RelativePath.Contains('/') &&
+        !offer.Files[0].RelativePath.Contains('\\');
+
+    /// <summary>
+    /// The folder a folder transfer was written into: the plan's top segment, which already carries
+    /// any "Keep both" rename, or the sender folder when several loose files were sent.
+    /// </summary>
+    private static string FolderOf(List<(FileEntryDto Entry, string Relative)> plan, string destination)
+    {
+        if (plan.Count > 0 && plan[0].Relative.Contains('/'))
+            return Path.Combine(destination, plan[0].Relative.Split('/')[0]);
+        return destination;
+    }
+
     private void Report(FileOfferDto offer, string fileName, long transferred, string state,
         string? error = null, string? localPath = null)
     {
         var isIncoming = _incoming.ContainsKey(offer.TransferId);
+        _outgoing.TryGetValue(offer.TransferId, out var outgoing);
         ProgressChanged?.Invoke(this, new TransferProgress
         {
             TransferId = offer.TransferId,
             PeerName = offer.FromName,
+            PeerNodeId = isIncoming ? offer.FromNodeId : outgoing?.PeerNodeId ?? "",
+            IsIncoming = isIncoming,
             FileName = fileName,
             BytesTransferred = transferred,
             TotalBytes = offer.TotalBytes,
@@ -564,7 +592,6 @@ public sealed class FileTransferService : IAsyncDisposable
 
         if (_store is not null)
         {
-            _outgoing.TryGetValue(offer.TransferId, out var outgoing);
             _incoming.TryGetValue(offer.TransferId, out var incoming);
             if (outgoing is not null || incoming is not null)
                 PersistSnapshot(offer, isIncoming, transferred, state, error, localPath);
@@ -682,6 +709,8 @@ public sealed class FileTransferService : IAsyncDisposable
         {
             TransferId = status.TransferId,
             PeerName = peerName,
+            PeerNodeId = transfer.PeerNodeId,
+            IsIncoming = false,
             FileName = status.FileName,
             BytesTransferred = status.State == "completed" ? transfer.Offer.TotalBytes : status.BytesTransferred,
             TotalBytes = transfer.Offer.TotalBytes,

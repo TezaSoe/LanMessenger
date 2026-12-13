@@ -136,7 +136,7 @@
                   <StackPanel Spacing="6">
                     <Grid ColumnDefinitions="*,Auto">
                       <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{Binding PeerName}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Sender}" FontWeight="SemiBold"/>
                         <TextBlock Text="·" Opacity="0.4"/>
                         <TextBlock Text="{Binding Title}"/>
                       </StackPanel>
@@ -174,6 +174,9 @@
           <TextBlock Text="No messages yet. Say hello."
                      IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Button x:Name="NewMessagesButton" Content="New messages ↓" IsVisible="False"
+                  HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16"
+                  Padding="14,6" CornerRadius="14" Click="OnNewMessagesClick"/>
         </Grid>
 
         <Border Grid.Row="2" Padding="12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">

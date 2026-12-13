@@ -44,6 +44,29 @@ public partial class MainViewModel : ObservableObject
 
     public event EventHandler<ChatMessage>? IncomingMessage;
 
+    /// <summary>
+    /// True while the main window is the focused window. Read receipts depend on it: a message is
+    /// only "Read" when its conversation is on screen and the window has the user's attention.
+    /// </summary>
+    public bool IsWindowActive { get; private set; }
+
+    /// <summary>The window reports focus here (Activated/Deactivated, and while a dialog holds focus).</summary>
+    public void SetWindowActive(bool active)
+    {
+        IsWindowActive = active;
+        if (active)
+            MarkConversationRead();
+    }
+
+    /// <summary>Sends the read receipt for the open conversation, but only while it is really being read.</summary>
+    public void MarkConversationRead()
+    {
+        if (!IsWindowActive || SelectedPeer is not { } peer)
+            return;
+        peer.Unread = 0;
+        _ = _chat.MarkIncomingReadAsync(peer.NodeId);
+    }
+
     public string SelfName => _chat.Self.UserName;
     public string SelfDetail => $"{_chat.Self.HostName} · {_chat.Self.Os}";
     public string Version => $"v{_chat.Self.AppVersion}";
@@ -248,7 +271,10 @@ public partial class MainViewModel : ObservableObject
         if (isCurrent)
         {
             AddOrUpdateMessage(message);
-            _ = _chat.MarkIncomingReadAsync(message.PeerNodeId);
+            if (IsWindowActive)
+                MarkConversationRead();
+            else if (_peerIndex.TryGetValue(message.PeerNodeId, out var waitingPeer))
+                waitingPeer.Unread++;
         }
         else if (_peerIndex.TryGetValue(message.PeerNodeId, out var peerVm))
         {
@@ -293,15 +319,15 @@ public partial class MainViewModel : ObservableObject
     {
         if (!_transferIndex.TryGetValue(progress.TransferId, out var transfer))
         {
-            transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName, "",
-                incoming: progress.State is "downloading" or "cancelled", DateTimeOffset.Now, _launcher)
+            transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName,
+                progress.PeerNodeId, progress.IsIncoming, DateTimeOffset.Now, _launcher)
             {
                 TotalBytes = progress.TotalBytes
             };
             _transferIndex[progress.TransferId] = transfer;
             Transfers.Insert(0, transfer);
             HasTransfers = true;
-            if (SelectedPeer is { } current && (current.NodeId == transfer.PeerNodeId || transfer.PeerNodeId == ""))
+            if (SelectedPeer is { } current && current.NodeId == transfer.PeerNodeId)
                 AddTransferToTimeline(transfer);
         }
 
@@ -358,8 +384,9 @@ public partial class MainViewModel : ObservableObject
                     });
             }
             OnPropertyChanged(nameof(ShowEmptyConversation));
-            peer.Unread = 0;
-            _ = _chat.MarkIncomingReadAsync(peer.NodeId);
+            // Reading happens only when the conversation is on screen and the window is focused:
+            // the receipt goes out now, or when the window is activated with this peer still selected.
+            MarkConversationRead();
         });
     }
 

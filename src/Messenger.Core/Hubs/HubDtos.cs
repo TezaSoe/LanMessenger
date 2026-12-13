@@ -34,7 +34,15 @@ public sealed record TransferProgress
     public required string State { get; init; }
     public string? Error { get; init; }
 
-    /// <summary>Where a received transfer was saved; only the receiving side knows it.</summary>
+    /// <summary>The other party of the transfer: the sender for a received one, the recipient for a sent one.</summary>
+    public string PeerNodeId { get; init; } = "";
+
+    public bool IsIncoming { get; init; }
+
+    /// <summary>
+    /// The saved file for a received transfer; for a sent one, the local source, so the sender can
+    /// preview it at once. A folder transfer points at the folder on both sides.
+    /// </summary>
     public string? LocalPath { get; init; }
 }
 
