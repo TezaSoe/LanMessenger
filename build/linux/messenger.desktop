@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LAN Messenger
+GenericName=LAN Messenger
+Comment=Serverless LAN messenger (IP Messenger style)
+Exec=LanMessenger
+Icon=messenger
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupWMClass=LanMessenger

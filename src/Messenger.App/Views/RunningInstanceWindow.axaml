@@ -1,0 +1,16 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Messenger.App.Views.RunningInstanceWindow"
+        Title="LAN Messenger is already running" Width="470" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen">
+  <StackPanel Margin="20" Spacing="12">
+    <TextBlock x:Name="PromptText" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock Text="Show it brings the running window to the front. Restart closes it and starts this copy."
+               FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+      <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick"/>
+      <Button x:Name="RestartButton" Content="Restart" Click="OnRestartClick"/>
+      <Button x:Name="ShowButton" Content="Show it" Classes="primary" IsDefault="True" Click="OnShowClick"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

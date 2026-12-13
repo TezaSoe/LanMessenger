@@ -1,0 +1,194 @@
+# LAN Messenger
+
+[![CI](https://github.com/TezaSoe/Messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/TezaSoe/Messenger/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/TezaSoe/Messenger?label=download)](https://github.com/TezaSoe/Messenger/releases/latest)
+
+A serverless messenger for your local network, in the spirit of [IP Messenger](https://ipmsg.org).
+Every node is both a client and a server: peers find each other over UDP broadcast and messages,
+files and folders travel directly between the machines on plain HTTP/WebSocket. No account, no
+cloud, no configuration — start it on two machines on the same network and they see each other.
+
+![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
+
+## Download and install
+
+Get the newest build from **[GitHub Releases](https://github.com/TezaSoe/Messenger/releases/latest)**.
+Each release has five packages; pick the runtime for your machine:
+
+| Your machine | Download | What you get |
+| --- | --- | --- |
+| Windows x64 / ARM64 | `LanMessenger-<version>-win-x64.zip` / `-win-arm64.zip` | `LanMessenger.exe`; no .NET install needed |
+| macOS Apple silicon | `LanMessenger-<version>-osx-arm64.zip` | `LAN Messenger.app` |
+| macOS Intel | `LanMessenger-<version>-osx-x64.zip` | `LAN Messenger.app` |
+| Linux x64 | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger`, a `.desktop` entry and an icon |
+
+**Windows.** Unzip anywhere and run `LanMessenger.exe`. The executable is not code-signed, so
+SmartScreen may show "Windows protected your PC" — choose *More info* → *Run anyway*. Windows will
+ask once for permission to use the network; allow it for private networks.
+
+**macOS.** Unzip and drag `LAN Messenger.app` to `/Applications`. The app is ad-hoc signed, not
+notarised, so the first launch needs right-click → *Open* → *Open* (or
+`xattr -dr com.apple.quarantine "/Applications/LAN Messenger.app"`). On the first launch macOS asks
+for **Local Network** access: allow it. If messaging fails with "No route to host" while peers are
+listed, quit the app completely (including the menu bar icon) and start it again; a restart of the
+Mac may be needed before macOS applies the permission.
+
+**Linux.** Extract the tarball, then run `./LanMessenger` or install the `.desktop` entry:
+`install -Dm755 LanMessenger ~/.local/bin/LanMessenger` and
+`install -Dm644 LanMessenger.desktop ~/.local/share/applications/`.
+
+The first launch asks for your display name; everything else has a working default. Both machines
+must be on the same subnet for discovery. If broadcast is blocked, add the peer's address by hand in
+*Settings → Manual peers*.
+
+## What it does
+
+- **Peers appear by themselves.** UDP announce/reply on port 2425 with a heartbeat and expiry.
+- **Messaging** with delivery states Sent → Delivered → Read, an offline outbox that retries, a
+  per-message Retry, unread badges and a popup for new messages.
+- **Files and folders in the conversation**, with progress, cancel and resume, SHA-256
+  verification, "Keep both" name conflicts, image thumbnails and *Show in folder*.
+- **Built for the desktop:** tray icon, single instance (launching again raises the running window
+  or offers *Restart*), light/dark/system theme, auto-scroll with a "New messages ↓" indicator.
+- **Help → About** shows the version, build date, commit, runtime versions and data folder, and
+  checks GitHub for a newer release (the app never downloads or installs updates itself).
+
+## Before you use it
+
+- **No encryption in transit.** Messages and files travel as plain HTTP/WebSocket on your LAN. Use
+  it only on a network you trust; set a **LAN key** in Settings so only machines that know it can
+  talk to this one.
+- Ports: 2425/UDP for discovery, 2426/TCP for the hub by default (both configurable), plus one
+  temporary port per outgoing file transfer. See [docs/network-and-security.md](docs/network-and-security.md).
+- The app can only reach peers on the same network. It never routes LAN traffic through a proxy.
+
+## Troubleshooting
+
+### macOS: messages or files fail with "No route to host" although the peer is listed
+
+macOS asks for permission before an app may use the local network. Discovery (UDP) keeps working
+while TCP connections to peers are blocked, so the failure looks like a dead network:
+`HttpRequestException: No route to host (192.168.1.18:2426)` even though `nc 192.168.1.18 2426`
+from Terminal succeeds. The app reports this on the failed message, in the status bar and in the
+transfer error:
+
+> macOS blocked local network access. Enable LAN Messenger in System Settings > Privacy & Security >
+> Local Network, then quit and reopen the app (a restart may be needed).
+
+Fix: System Settings → Privacy & Security → Local Network → enable LAN Messenger, quit the app
+completely (not just the window — also the menu bar icon) and start it again. macOS sometimes needs
+a restart before the permission takes effect. Ad-hoc signed builds get a new signature on every
+rebuild, so the permission can be asked for again after replacing the `.app`; keep the app in one
+place (e.g. `/Applications`) and keep its bundle identifier (`org.lanmessenger.LanMessenger`).
+
+### macOS: a second launch shows a Local Network prompt for "<unknown>"
+
+The app shuts down deterministically: discovery and its BYE packet stop first, then the hub host,
+then the lifetime. If the prompt still appears, it is macOS attributing a last network call to the
+exiting process; allow or deny it — it does not affect the next launch. Every shutdown step is
+logged at Information level in the data folder's `logs/messenger-*.log`.
+
+### macOS: the Dock icon or Finder does not bring the window back after hiding it to the tray
+
+A Dock or Finder click on a running app is a reopen request. Every activation event, the macOS
+reopen hook and every show request are logged at Information level under the category
+`Messenger.App.Activation`, e.g.:
+
+```text
+Activation: Reopen received.
+Show: requested; visible=False, state=Normal.
+Show: done; visible=True, state=Normal, active=True.
+```
+
+If the log shows nothing on a Dock click, the platform did not deliver the event; the app installs
+its own `applicationShouldHandleReopen:hasVisibleWindows:` hook for that case
+(`LANMESSENGER_MACOS_REOPEN_HOOK=0` disables it).
+
+### A peer is listed but its address is unusable
+
+Addresses are chosen per peer: link-local (169.254.x.x) and loopback entries are skipped and an
+address inside one of this machine's own subnets is preferred, so a peer that advertises several
+interfaces (a VPN or Tailscale utun, a disconnected adapter) is still reachable. Tunnels and
+link-local addresses are also left out of our own advertisement.
+
+### Where are the logs and settings?
+
+In the app data folder (shown in *Help → About*, with an *Open data folder* button):
+`%LOCALAPPDATA%\LanMessenger` on Windows, `~/Library/Application Support/LanMessenger` on macOS and
+`~/.local/share/LanMessenger` (or `$XDG_DATA_HOME/LanMessenger`) on Linux. Logs roll at 10 MB and
+keep the newest 7 files.
+
+## Build from source
+
+Requires the .NET 10 SDK. The version comes from the `VERSION` file at the repository root.
+
+```bash
+dotnet build Messenger.slnx
+dotnet test Messenger.slnx
+dotnet run --project src/Messenger.App
+```
+
+Two instances on one machine (each needs its own data directory and ports):
+
+```bash
+# Linux: XDG_DATA_HOME selects the data directory
+XDG_DATA_HOME=/tmp/lan-messenger-2 dotnet run --project src/Messenger.App
+# Windows (PowerShell)
+$env:LOCALAPPDATA = "$env:TEMP\lan-messenger-2"; dotnet run --project src/Messenger.App
+```
+
+Then set different discovery/hub ports for the second instance in Settings.
+
+### Publish
+
+Self-contained, single-file builds go to `artifacts/`:
+
+```bash
+build/publish.sh                 # win-x64, win-arm64, linux-x64, osx-x64, osx-arm64
+build/publish.sh linux-x64       # one runtime
+VERSION=1.0.1 build/publish.sh   # override the VERSION file
+```
+
+```powershell
+pwsh build/publish.ps1           # win-x64, win-arm64
+```
+
+| Runtime | Artifact | Notes |
+| --- | --- | --- |
+| `win-x64`, `win-arm64` | `LanMessenger-<version>-<rid>.zip` | `LanMessenger.exe`, no runtime install needed |
+| `linux-x64` | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger`, `LanMessenger.desktop`, `messenger.png` |
+| `osx-x64`, `osx-arm64` | `LanMessenger-<version>-<rid>.zip` | `LAN Messenger.app` with `Info.plist` and an `.icns` icon |
+
+macOS bundles are built only on macOS (`sips`, `iconutil`, `codesign`); elsewhere those RIDs are
+zipped as plain publish output.
+
+### Releases
+
+Pushing a tag `v1.0.0` runs the full suite on three operating systems, packages all five runtimes
+and creates a GitHub Release with the packages attached and the matching `CHANGELOG.md` entry as its
+notes. The workflow only gets `contents: write` in that last job. Do not publish the tag before the
+commit is on `master`.
+
+## Documentation
+
+- [docs/user-guide.md](docs/user-guide.md) — first run, conversations, transfers, settings.
+- [docs/architecture.md](docs/architecture.md) — components, data flow, failure modes.
+- [docs/network-and-security.md](docs/network-and-security.md) — ports, discovery, LAN key, what is not encrypted.
+- [docs/development.md](docs/development.md) — layout, tests, packaging and the release checklist.
+- [docs/roadmap.md](docs/roadmap.md) — what is planned (edits, screen share, calls, whiteboard).
+- [CHANGELOG.md](CHANGELOG.md) — release notes.
+- [NOTES.md](NOTES.md) — status notes and the reasoning behind the design.
+
+## Layout
+
+- `src/Messenger.Core` — discovery, peers, hub and hub client, messaging, transfers, storage, update check.
+- `src/Messenger.App` — Avalonia desktop UI.
+- `tests/` — xUnit suites (`Messenger.Core.Tests`, `Messenger.App.Tests`).
+- `build/` — publish scripts, macOS `Info.plist`, Linux `.desktop` entry, app icon.
+- `docs/` — user and developer documentation.
+- `legacy/` — the original WPF/.NET Framework app, kept for reference.
+
+## License
+
+MIT — see [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

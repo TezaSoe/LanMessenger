@@ -1,0 +1,202 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Messenger.App.ViewModels"
+        x:Class="Messenger.App.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="LAN Messenger"
+        Width="1020" Height="720"
+        MinWidth="820" MinHeight="560"
+        Icon="avares://LanMessenger/Assets/app.ico"
+        DragDrop.AllowDrop="True"
+        DragDrop.DragOver="OnDragOver"
+        DragDrop.Drop="OnDrop"
+        Closing="OnClosing">
+  <DockPanel>
+    <Menu DockPanel.Dock="Top">
+      <MenuItem Header="_File">
+        <MenuItem Header="_Settings…" Click="OnSettingsClick"/>
+        <MenuItem Header="E_xit" Click="OnExitClick"/>
+      </MenuItem>
+      <MenuItem Header="_View">
+        <MenuItem Header="Follow system theme" Click="OnThemeSystem"/>
+        <MenuItem Header="Light theme" Click="OnThemeLight"/>
+        <MenuItem Header="Dark theme" Click="OnThemeDark"/>
+      </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="About LAN Messenger" Click="OnAboutClick"/>
+      </MenuItem>
+    </Menu>
+
+    <Border DockPanel.Dock="Top" Padding="14,10"
+            Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+          <TextBlock Text="LAN Messenger" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding StatusText}" Opacity="0.7" FontSize="12" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding UpdateNotice}" IsVisible="{Binding HasUpdateNotice}"
+                     FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                     ToolTip.Tip="See Help > About LAN Messenger for the release page"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+          <Button Content="Attach files…" Click="OnAttachFilesClick"/>
+          <Button Content="Attach folder…" Click="OnAttachFolderClick"/>
+          <Button Content="Retry queue" Command="{Binding RetryPendingCommand}"/>
+          <Button Content="Settings" Click="OnSettingsClick"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid ColumnDefinitions="270,1,*">
+      <DockPanel Grid.Column="0">
+        <Border DockPanel.Dock="Top" Padding="14,10">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding SelfName}" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding SelfDetail}" FontSize="11" Opacity="0.65" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="14,6,10,4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="PEERS ON THE LAN" FontSize="10" Opacity="0.55" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshCommand}"
+                    Padding="8,2" FontSize="11" Height="24"
+                    ToolTip.Tip="Ask the LAN for peers again"/>
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <ComboBox HorizontalAlignment="Stretch" Height="26" FontSize="11"
+                      ItemsSource="{Binding PeerSortOptions}" SelectedItem="{Binding PeerSort}"
+                      ToolTip.Tip="Sort peers by"/>
+            <Button Grid.Column="1" Content="{Binding SortDirectionGlyph}" Width="28" Height="26"
+                    FontSize="11" Padding="0" Command="{Binding ToggleSortDirectionCommand}"
+                    ToolTip.Tip="Toggle sort direction"/>
+          </Grid>
+        </StackPanel>
+        <Grid>
+          <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
+                   Background="Transparent" Margin="4">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:PeerViewModel">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                  <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                            ToolTip.Tip="Include this peer when sending"/>
+                  <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"/>
+                  </StackPanel>
+                  <Border Grid.Column="2" IsVisible="{Binding HasUnread}" MinWidth="20" Height="20"
+                          CornerRadius="10" Background="{DynamicResource SystemAccentColor}"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding UnreadText}" Foreground="White" FontSize="10"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock IsVisible="{Binding HasNoPeers}" IsHitTestVisible="False"
+                     Text="Searching the LAN…" TextAlignment="Center" TextWrapping="Wrap"
+                     FontSize="12" Opacity="0.5" Margin="24,32,24,0" MaxWidth="200"
+                     HorizontalAlignment="Center" VerticalAlignment="Top"/>
+        </Grid>
+      </DockPanel>
+
+      <Border Grid.Column="1" Background="{DynamicResource SystemControlForegroundBaseLowBrush}"/>
+
+      <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,Auto">
+        <Border Grid.Row="0" Padding="16,12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+          <StackPanel Spacing="2">
+            <TextBlock Text="{Binding ConversationTitle}" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock Text="Drop files anywhere in the window to offer them to the selected peers."
+                       FontSize="11" Opacity="0.6"/>
+          </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+          <!-- No auto-scroll on selection: clicking Accept inside a transfer card must not scroll
+               the list to that item. The window's own follow-the-bottom logic handles scrolling. -->
+          <ListBox x:Name="MessageList" ItemsSource="{Binding Timeline}" Margin="8"
+                   AutoScrollToSelectedItem="False" Background="Transparent">
+            <ListBox.DataTemplates>
+              <DataTemplate x:DataType="vm:MessageViewModel">
+                <Border Margin="4" Padding="10" CornerRadius="8"
+                        Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+                  <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Sender}" FontWeight="SemiBold" FontSize="12"/>
+                      <TextBlock Text="{Binding Time}" FontSize="11" Opacity="0.55"/>
+                      <TextBlock Text="{Binding StatusText}" IsVisible="{Binding IsOutgoing}"
+                                 FontSize="11" Opacity="0.55"/>
+                      <Button Content="Retry" IsVisible="{Binding CanRetry}"
+                              Command="{Binding RetryCommand}" Padding="6,1" FontSize="10"
+                              VerticalAlignment="Center" ToolTip.Tip="Send this message again"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Failure}" IsVisible="{Binding HasFailure}"
+                               TextWrapping="Wrap" FontSize="11" Foreground="#C42B1C"/>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+              <DataTemplate x:DataType="vm:TransferViewModel">
+                <Border Classes="card" Margin="4,4" Padding="10" CornerRadius="8"
+                        Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Sender}" FontWeight="SemiBold"/>
+                        <TextBlock Text="·" Opacity="0.4"/>
+                        <TextBlock Text="{Binding Title}"/>
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Text="{Binding StateLabel}" FontSize="11" Opacity="0.65"/>
+                    </Grid>
+                    <Image Source="{Binding Thumbnail}" MaxHeight="120" HorizontalAlignment="Left"
+                           IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" Height="6"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="{Binding SizeLabel}" FontSize="11" Opacity="0.6"/>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Content="Accept" IsVisible="{Binding IsOfferPending}"
+                                Command="{Binding AcceptCommand}" Classes="primary" Padding="10,4"/>
+                        <Button Content="Reject" IsVisible="{Binding IsOfferPending}"
+                                Command="{Binding RejectCommand}" Padding="10,4"/>
+                        <Button Content="Cancel" IsVisible="{Binding CanCancel}"
+                                Command="{Binding CancelCommand}" Padding="10,4"/>
+                      </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanShowInFolder}">
+                      <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,4"/>
+                    </StackPanel>
+                    <TextBlock Text="File not found" IsVisible="{Binding SavedFileMissing}" FontSize="11"
+                               Foreground="{DynamicResource SystemErrorTextColor}"/>
+                    <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
+                               Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.DataTemplates>
+          </ListBox>
+          <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
+                     IsVisible="{Binding !HasConversation}" Opacity="0.5"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <TextBlock Text="No messages yet. Say hello."
+                     IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Button x:Name="NewMessagesButton" Content="New messages ↓" IsVisible="False"
+                  HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16"
+                  Padding="14,6" CornerRadius="14" Click="OnNewMessagesClick"/>
+        </Grid>
+
+        <Border Grid.Row="2" Padding="12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+          <StackPanel Spacing="4">
+            <TextBlock Text="{Binding ToLine}" FontSize="11" Opacity="0.7"/>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Grid.Column="0" Text="{Binding ComposeText}" Watermark="Write a message…"
+                       AcceptsReturn="True" Height="76" TextWrapping="Wrap"
+                       VerticalContentAlignment="Top"/>
+              <Button Grid.Column="1" Content="Send" Classes="primary" Width="90"
+                      Command="{Binding SendCommand}" VerticalAlignment="Stretch"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>

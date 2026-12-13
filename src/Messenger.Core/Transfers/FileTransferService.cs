@@ -1,0 +1,902 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.Logging;
+using Messenger.Core.Hubs;
+using Messenger.Core.Models;
+using Messenger.Core.Networking;
+using Messenger.Core.Peers;
+using Messenger.Core.Security;
+using Messenger.Core.Storage;
+
+namespace Messenger.Core.Transfers;
+
+public sealed class FileTransferService : IAsyncDisposable
+{
+    private sealed record ServedFile(string FileId, string FullPath, string RelativePath, long Size, string Sha256, string Token);
+
+    private sealed class OutgoingTransfer
+    {
+        public required Guid TransferId { get; init; }
+        public required string PeerNodeId { get; init; }
+        public required FileOfferDto Offer { get; init; }
+        public required IReadOnlyList<ServedFile> Files { get; init; }
+        public DateTimeOffset ExpiresUtc { get; init; }
+        public bool Accepted { get; set; }
+        public bool Declined { get; set; }
+    }
+
+    private sealed class IncomingTransfer
+    {
+        public required FileOfferDto Offer { get; init; }
+        public required string DestinationRoot { get; init; }
+        public CancellationTokenSource Cancellation { get; } = new();
+        public Task? Task { get; set; }
+    }
+
+    private readonly MessengerOptions _options;
+    private readonly NodeIdentity _identity;
+    private readonly PeerRegistry _peers;
+    private readonly HubConnectionPool _connections;
+    private readonly LanKeyAuthenticator _auth;
+    private readonly NodeEvents _events;
+    private readonly ILogger<FileTransferService> _logger;
+    private readonly HttpClient _http;
+    private readonly Func<Exception, string?> _localNetworkHint;
+    private readonly ConcurrentDictionary<Guid, OutgoingTransfer> _outgoing = new();
+    private readonly ConcurrentDictionary<Guid, IncomingTransfer> _incoming = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
+    private readonly CancellationTokenSource _cts = new();
+    private readonly ITransferStore? _store;
+    private Task? _expiryLoop;
+
+    /// <summary>
+    /// Asked when a received file or folder name already exists. Without a resolver the
+    /// transfer keeps both copies rather than overwriting anything.
+    /// </summary>
+    public Func<NameConflictRequest, CancellationToken, Task<NameConflictDecision>>? ConflictResolver { get; set; }
+
+    public FileTransferService(MessengerOptions options, NodeIdentity identity, PeerRegistry peers,
+        HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger,
+        ITransferStore? transferStore = null, HttpMessageHandler? httpHandler = null,
+        Func<Exception, string?>? localNetworkHint = null)
+    {
+        _options = options;
+        _identity = identity;
+        _peers = peers;
+        _connections = connections;
+        _auth = auth;
+        _events = events;
+        _logger = logger;
+        _store = transferStore;
+        _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
+        _http = new HttpClient(httpHandler ??
+            new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = options.ConnectTimeout, UseProxy = false })
+        {
+            Timeout = Timeout.InfiniteTimeSpan
+        };
+
+        _events.FileOfferReceived += OnOfferReceived;
+        _events.FileOfferAnswered += OnOfferAnswered;
+        _events.TransferStatusReceived += OnTransferStatus;
+    }
+
+    public event EventHandler<TransferProgress>? ProgressChanged;
+    public event EventHandler<FileOfferDto>? OfferReceived;
+
+    public void Start()
+    {
+        _expiryLoop ??= Task.Run(() => ExpiryLoopAsync(_cts.Token));
+    }
+
+    private void OnOfferReceived(object? sender, FileOfferDto offer)
+    {
+        _incoming[offer.TransferId] = new IncomingTransfer
+        {
+            Offer = offer,
+            DestinationRoot = _options.DownloadDirectory
+        };
+        OfferReceived?.Invoke(this, offer);
+    }
+
+    private void OnOfferAnswered(object? sender, FileOfferResponse response)
+    {
+        if (!_outgoing.TryGetValue(response.TransferId, out var transfer) ||
+            transfer.PeerNodeId != response.FromNodeId)
+            return;
+
+        transfer.Accepted = response.Accepted;
+        transfer.Declined = !response.Accepted;
+        ProgressChanged?.Invoke(this, new TransferProgress
+        {
+            TransferId = transfer.TransferId,
+            PeerName = transfer.Offer.FromName,
+            FileName = transfer.Offer.Title,
+            State = response.Accepted ? "accepted" : "declined",
+            TotalBytes = transfer.Offer.TotalBytes
+        });
+    }
+
+    public async Task<FileOfferDto?> SendFilesAsync(PeerInfo peer, IReadOnlyList<string> paths, CancellationToken ct = default)
+    {
+        var files = new List<ServedFile>();
+        var entries = new List<FileEntryDto>();
+        var transferId = Guid.NewGuid();
+
+        foreach (var path in paths)
+        {
+            var expanded = Expand(path);
+            foreach (var (fullPath, relative) in expanded)
+            {
+                if (files.Count >= 1000)
+                    throw new InvalidOperationException("A transfer may contain at most 1000 files.");
+
+                var info = new FileInfo(fullPath);
+                if (!info.Exists)
+                    continue;
+
+                var sha = await ComputeSha256Async(fullPath, ct).ConfigureAwait(false);
+                var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24))
+                    .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+                var file = new ServedFile(Guid.NewGuid().ToString("N"), fullPath, relative, info.Length, sha, token);
+                files.Add(file);
+                entries.Add(new FileEntryDto(file.FileId, file.RelativePath, file.Size, file.Sha256, file.Token));
+            }
+        }
+
+        if (files.Count == 0)
+            return null;
+
+        var title = paths.Count == 1 && Directory.Exists(paths[0])
+            ? Path.GetFileName(Path.TrimEndingDirectorySeparator(paths[0]))
+            : files.Count == 1
+                ? Path.GetFileName(files[0].FullPath)
+                : $"Files from {_options.UserName}";
+
+        var offer = new FileOfferDto
+        {
+            TransferId = transferId,
+            FromNodeId = _identity.NodeId,
+            FromName = _options.UserName,
+            Title = string.IsNullOrWhiteSpace(title) ? "Transfer" : title,
+            Files = entries,
+            TotalBytes = files.Sum(f => f.Size),
+            ExpiresUtc = _options.TimeProvider.GetUtcNow() + _options.OfferLifetime
+        };
+
+        _outgoing[transferId] = new OutgoingTransfer
+        {
+            TransferId = transferId,
+            PeerNodeId = peer.NodeId,
+            Offer = offer,
+            Files = files,
+            ExpiresUtc = offer.ExpiresUtc
+        };
+
+        var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+        await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
+
+        Report(offer, offer.Title, 0, "offered",
+            localPath: files.Count == 1 && !offer.Files[0].RelativePath.Contains('/') &&
+                       !offer.Files[0].RelativePath.Contains('\\')
+                ? files[0].FullPath
+                : null);
+
+        return offer;
+    }
+
+    public Task<bool> AcceptAsync(Guid transferId, string? destinationRoot = null, CancellationToken ct = default)
+    {
+        if (!_incoming.TryGetValue(transferId, out var incoming))
+            return Task.FromResult(false);
+        if (incoming.Task is not null)
+            return Task.FromResult(true);
+
+        var peer = _peers.Find(incoming.Offer.FromNodeId);
+        if (peer is null)
+            return Task.FromResult(false);
+
+        if (destinationRoot is not null)
+            incoming = new IncomingTransfer { Offer = incoming.Offer, DestinationRoot = destinationRoot };
+        _incoming[transferId] = incoming;
+
+        // The hub connect and the answer both leave the UI thread: a slow connect must not
+        // freeze the window, and a sender that never answers fails the transfer.
+        incoming.Task = Task.Run(async () =>
+        {
+            try
+            {
+                var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+                await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], ct).ConfigureAwait(false);
+                await DownloadAsync(incoming).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                Report(incoming.Offer, incoming.Offer.Title, 0, "failed", "Sender did not respond.");
+            }
+        }, CancellationToken.None);
+        return Task.FromResult(true);
+    }
+
+    public async Task RejectAsync(Guid transferId, CancellationToken ct = default)
+    {
+        if (!_incoming.TryRemove(transferId, out var incoming))
+            return;
+        var peer = _peers.Find(incoming.Offer.FromNodeId);
+        if (peer is null)
+            return;
+        var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+        await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, false], ct).ConfigureAwait(false);
+    }
+
+    public void Cancel(Guid transferId)
+    {
+        if (_incoming.TryGetValue(transferId, out var incoming) && !incoming.Cancellation.IsCancellationRequested)
+            incoming.Cancellation.Cancel();
+    }
+
+    public async Task ResumeAsync(Guid transferId, CancellationToken ct = default)
+    {
+        if (!_incoming.TryGetValue(transferId, out var incoming))
+            return;
+        if (incoming.Task is not null && !incoming.Task.IsCompleted)
+            return;
+
+        if (incoming.Cancellation.IsCancellationRequested)
+        {
+            var replacement = new IncomingTransfer { Offer = incoming.Offer, DestinationRoot = incoming.DestinationRoot };
+            _incoming[transferId] = replacement;
+            incoming = replacement;
+        }
+
+        incoming.Task = DownloadAsync(incoming);
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private async Task DownloadAsync(IncomingTransfer incoming)
+    {
+        var offer = incoming.Offer;
+        var peer = _peers.Find(offer.FromNodeId);
+        if (peer is null)
+        {
+            Report(offer, offer.Title, 0, "failed", "Sender is offline");
+            return;
+        }
+
+        var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName));
+        Directory.CreateDirectory(destination);
+        long totalReceived = 0;
+        string? savedPath = null;
+
+        try
+        {
+            var plan = await PlanLayoutAsync(offer, destination, incoming.Cancellation.Token).ConfigureAwait(false);
+            if (plan.Count == 0)
+            {
+                Report(offer, offer.Title, 0, "skipped");
+                return;
+            }
+
+            foreach (var (entry, relative) in plan)
+            {
+                incoming.Cancellation.Token.ThrowIfCancellationRequested();
+                var target = SafeCombine(destination, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var partial = target + ".part";
+
+                var existing = File.Exists(partial) ? new FileInfo(partial).Length : 0;
+                if (existing > entry.SizeBytes)
+                {
+                    File.Delete(partial);
+                    existing = 0;
+                }
+
+                Report(offer, relative, totalReceived, "downloading");
+                totalReceived += await DownloadFileAsync(peer, offer, entry, partial, existing, totalReceived, incoming.Cancellation.Token)
+                    .ConfigureAwait(false);
+
+                var hash = await ComputeSha256Async(partial, incoming.Cancellation.Token).ConfigureAwait(false);
+                if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Delete(partial);
+                    Report(offer, relative, totalReceived, "failed", "SHA-256 mismatch");
+                    return;
+                }
+
+                File.Move(partial, target, overwrite: true);
+                savedPath = target;
+                Report(offer, relative, totalReceived, "completed", localPath: target);
+            }
+
+            // One loose file is saved as that file, so the card reveals the file (with its conflict
+            // renamed name); a folder or several files only have the folder to point at.
+            Report(offer, offer.Title, offer.TotalBytes, "completed",
+                localPath: IsSingleFile(offer) ? savedPath ?? destination : FolderOf(plan, destination));
+        }
+        catch (OperationCanceledException)
+        {
+            Report(offer, offer.Title, totalReceived, "cancelled");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Transfer {TransferId} failed", offer.TransferId);
+            Report(offer, offer.Title, totalReceived, "failed", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Works out where every entry of an offer is written. Loose files land directly in
+    /// <c>&lt;sender&gt;/</c>; a sent folder keeps its own name. Existing names are never
+    /// overwritten silently: the user decides (default: keep both).
+    /// </summary>
+    private async Task<List<(FileEntryDto Entry, string Relative)>> PlanLayoutAsync(
+        FileOfferDto offer, string destination, CancellationToken ct)
+    {
+        var plan = new List<(FileEntryDto Entry, string Relative)>();
+        NameConflictDecision? appliedToAll = null;
+
+        async Task<NameConflictDecision> AskAsync(string name, string full, bool isFolder)
+        {
+            if (appliedToAll is not null)
+                return appliedToAll;
+            var request = new NameConflictRequest(name, full, isFolder);
+            NameConflictDecision decision;
+            if (ConflictResolver is not null)
+            {
+                try
+                {
+                    decision = await ConflictResolver(request, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Name conflict resolver failed for {Path}", full);
+                    decision = new NameConflictDecision(NameConflictAction.KeepBoth);
+                }
+            }
+            else
+            {
+                decision = new NameConflictDecision(NameConflictAction.KeepBoth);
+            }
+
+            if (decision.ApplyToAll)
+                appliedToAll = decision;
+            return decision;
+        }
+
+        var segments = offer.Files.Select(f => RelativeSegments(f.RelativePath)).ToList();
+
+        // A sent folder is one conflict, asked once, and keeps its own name unless renamed.
+        var renamedRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var skippedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in segments.Where(s => s.Length > 1).Select(s => s[0]).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = SanitizeSegment(root);
+            var full = Path.GetFullPath(Path.Combine(destination, name));
+            if (!Directory.Exists(full) && !File.Exists(full))
+            {
+                renamedRoots[root] = name;
+                continue;
+            }
+            if (HasPartialFile(full))
+            {
+                renamedRoots[root] = name;
+                continue;
+            }
+
+            var decision = await AskAsync(name, full, isFolder: true).ConfigureAwait(false);
+            switch (decision.Action)
+            {
+                case NameConflictAction.Replace:
+                    DeleteExisting(full);
+                    renamedRoots[root] = name;
+                    break;
+                case NameConflictAction.Skip:
+                    skippedRoots.Add(root);
+                    break;
+                default:
+                    renamedRoots[root] = UniqueName(destination, name, isFolder: true);
+                    break;
+            }
+        }
+
+        for (var i = 0; i < offer.Files.Count; i++)
+        {
+            var entry = offer.Files[i];
+            var parts = segments[i];
+            if (parts.Length == 0)
+                continue;
+
+            if (parts.Length > 1)
+            {
+                if (skippedRoots.Contains(parts[0]))
+                    continue;
+                plan.Add((entry, string.Join('/', new[] { renamedRoots[parts[0]] }.Concat(parts.Skip(1)))));
+                continue;
+            }
+
+            var name = SanitizeSegment(parts[0]);
+            var full = Path.GetFullPath(Path.Combine(destination, name));
+            if (!File.Exists(full))
+            {
+                plan.Add((entry, name));
+                continue;
+            }
+            if (File.Exists(full + ".part"))
+            {
+                plan.Add((entry, name));
+                continue;
+            }
+
+            var decision = await AskAsync(name, full, isFolder: false).ConfigureAwait(false);
+            switch (decision.Action)
+            {
+                case NameConflictAction.Replace:
+                    File.Delete(full);
+                    plan.Add((entry, name));
+                    break;
+                case NameConflictAction.Skip:
+                    break;
+                default:
+                    plan.Add((entry, UniqueName(destination, name, isFolder: false)));
+                    break;
+            }
+        }
+
+        return plan;
+    }
+
+    private static string[] RelativeSegments(string relativePath) =>
+        relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool HasPartialFile(string folder) =>
+        Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.part", SearchOption.AllDirectories).Any();
+
+    private static void DeleteExisting(string path)
+    {
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
+        else if (File.Exists(path))
+            File.Delete(path);
+    }
+
+    /// <summary>Finds <c>name (1).ext</c>, <c>name (2).ext</c>, ... in <paramref name="folder"/>.</summary>
+    internal static string UniqueName(string folder, string name, bool isFolder)
+    {
+        var stem = isFolder ? name : Path.GetFileNameWithoutExtension(name);
+        var extension = isFolder ? string.Empty : Path.GetExtension(name);
+        for (var i = 1; ; i++)
+        {
+            var candidate = $"{stem} ({i}){extension}";
+            if (!File.Exists(Path.Combine(folder, candidate)) && !Directory.Exists(Path.Combine(folder, candidate)))
+                return candidate;
+        }
+    }
+
+    private async Task<long> DownloadFileAsync(PeerInfo peer, FileOfferDto offer, FileEntryDto entry,
+        string partial, long offset, long alreadyReceived, CancellationToken ct)
+    {
+        var address = NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
+        var ts = _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var sig = Uri.EscapeDataString(_auth.BuildDownloadSignature(_identity.NodeId, ts));
+        var url = $"http://{address}:{peer.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
+                  $"?token={Uri.EscapeDataString(entry.AccessToken)}&nodeId={Uri.EscapeDataString(_identity.NodeId)}" +
+                  $"&ts={ts}&sig={sig}";
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (offset > 0)
+            request.Headers.Range = new RangeHeaderValue(offset, null);
+
+        try
+        {
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // The clock is the injected one, so the timeout fires on the test clock instead of wall time.
+            using var connectTimer = _options.TimeProvider.CreateTimer(_ => connectCts.Cancel(), null,
+                _options.ConnectTimeout, Timeout.InfiniteTimeSpan);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectCts.Token).ConfigureAwait(false);
+            connectTimer.Dispose();
+
+            var append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
+                throw new IOException("Server rejected resume; delete the .part file to restart.");
+            response.EnsureSuccessStatusCode();
+
+            var mode = append ? FileMode.Append : FileMode.Create;
+            if (!append)
+                offset = 0;
+
+            var received = 0L;
+            await using (var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var output = new FileStream(partial, mode, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                var buffer = new byte[81920];
+                int read;
+                var lastReport = _options.TimeProvider.GetUtcNow();
+                // A sender that stops answering must fail the transfer instead of hanging it forever.
+                using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                using var stallTimer = _options.TimeProvider.CreateTimer(_ => stall.Cancel(), null,
+                    _options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
+                while ((read = await input.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    received += read;
+                    stallTimer.Change(_options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
+                    if (_options.TimeProvider.GetUtcNow() - lastReport > TimeSpan.FromMilliseconds(200))
+                    {
+                        lastReport = _options.TimeProvider.GetUtcNow();
+                        Report(offer, entry.RelativePath, alreadyReceived + offset + received, "downloading");
+                    }
+                }
+            }
+
+            var expected = entry.SizeBytes - offset;
+            if (received != expected)
+                throw new IOException($"Incomplete transfer: expected {expected} bytes, got {received}.");
+            return offset + received;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("Sender did not respond.");
+        }
+        catch (HttpRequestException ex) when (_localNetworkHint(ex) is { } hint)
+        {
+            // macOS Local Network permission missing: "No route to host" is a permission block, not a dead peer.
+            throw new TimeoutException(hint);
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is TimeoutException || ex.HttpRequestError == HttpRequestError.ConnectionError)
+        {
+            throw new TimeoutException("Sender did not respond.");
+        }
+    }
+
+    private static bool IsSingleFile(FileOfferDto offer) =>
+        offer.Files.Count == 1 &&
+        !offer.Files[0].RelativePath.Contains('/') &&
+        !offer.Files[0].RelativePath.Contains('\\');
+
+    /// <summary>
+    /// The folder a folder transfer was written into: the plan's top segment, which already carries
+    /// any "Keep both" rename, or the sender folder when several loose files were sent.
+    /// </summary>
+    private static string FolderOf(List<(FileEntryDto Entry, string Relative)> plan, string destination)
+    {
+        if (plan.Count > 0 && plan[0].Relative.Contains('/'))
+            return Path.Combine(destination, plan[0].Relative.Split('/')[0]);
+        return destination;
+    }
+
+    private void Report(FileOfferDto offer, string fileName, long transferred, string state,
+        string? error = null, string? localPath = null)
+    {
+        var isIncoming = _incoming.ContainsKey(offer.TransferId);
+        _outgoing.TryGetValue(offer.TransferId, out var outgoing);
+        ProgressChanged?.Invoke(this, new TransferProgress
+        {
+            TransferId = offer.TransferId,
+            PeerName = offer.FromName,
+            PeerNodeId = isIncoming ? offer.FromNodeId : outgoing?.PeerNodeId ?? "",
+            IsIncoming = isIncoming,
+            FileName = fileName,
+            BytesTransferred = transferred,
+            TotalBytes = offer.TotalBytes,
+            State = state,
+            Error = error,
+            LocalPath = localPath
+        });
+
+        if (_store is not null)
+        {
+            _incoming.TryGetValue(offer.TransferId, out var incoming);
+            if (outgoing is not null || incoming is not null)
+                PersistSnapshot(offer, isIncoming, transferred, state, error, localPath);
+        }
+        NotifySender(offer, fileName, transferred, state, error);
+    }
+
+    /// <summary>Keeps the transfer row in SQLite in step with the live progress, for the timeline after a restart.</summary>
+    private void PersistSnapshot(FileOfferDto offer, bool isIncoming, long transferred, string state,
+        string? error, string? localPath)
+    {
+        string peerNodeId;
+        string peerName;
+        if (isIncoming)
+        {
+            peerNodeId = offer.FromNodeId;
+            peerName = offer.FromName;
+        }
+        else
+        {
+            var outgoing = _outgoing.TryGetValue(offer.TransferId, out var o) ? o : null;
+            if (outgoing is null)
+                return;
+            peerNodeId = outgoing.PeerNodeId;
+            peerName = _peers.Find(peerNodeId)?.UserName ?? offer.FromName;
+        }
+        var entry = new TransferRecord
+        {
+            Id = offer.TransferId,
+            LocalNodeId = _identity.NodeId,
+            PeerNodeId = peerNodeId,
+            PeerName = peerName,
+            Title = offer.Title,
+            State = state,
+            Error = error,
+            SavedPath = localPath,
+            BytesTransferred = transferred,
+            TotalBytes = offer.TotalBytes,
+            IsIncoming = isIncoming,
+            TimestampUnixMs = _options.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds()
+        };
+        _ = SaveSnapshotAsync(entry);
+    }
+
+    private async Task SaveSnapshotAsync(TransferRecord entry)
+    {
+        try
+        {
+            await _store!.SaveAsync(entry, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist transfer {TransferId}", entry.Id);
+        }
+    }
+
+    /// <summary>Tells the offering side what the receiver did with the transfer.</summary>
+    private void NotifySender(FileOfferDto offer, string fileName, long transferred, string state, string? error)
+    {
+        if (!_incoming.ContainsKey(offer.TransferId))
+            return;
+        var peer = _peers.Find(offer.FromNodeId);
+        if (peer is null)
+            return;
+
+        if (state == "downloading")
+        {
+            var now = _options.TimeProvider.GetUtcNow();
+            if (_lastStatusSent.TryGetValue(offer.TransferId, out var last) &&
+                now - last < TimeSpan.FromMilliseconds(400))
+            {
+                return;
+            }
+            _lastStatusSent[offer.TransferId] = now;
+        }
+
+        var status = new TransferStatus
+        {
+            TransferId = offer.TransferId,
+            FromNodeId = _identity.NodeId,
+            State = state,
+            FileName = fileName,
+            BytesTransferred = transferred,
+            TotalBytes = offer.TotalBytes,
+            Error = error
+        };
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var connection = await _connections.GetAsync(peer, _cts.Token).ConfigureAwait(false);
+                await connection.InvokeAsync("ReportTransferStatus", [status], _cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not send status {State} of transfer {TransferId} to {Peer}",
+                    state, offer.TransferId, peer.UserName);
+            }
+            finally
+            {
+                if (state is "completed" or "failed" or "cancelled" or "skipped" or "declined")
+                    _lastStatusSent.TryRemove(offer.TransferId, out _);
+            }
+        });
+    }
+
+    private void OnTransferStatus(object? sender, TransferStatus status)
+    {
+        if (!_outgoing.TryGetValue(status.TransferId, out var transfer) || transfer.PeerNodeId != status.FromNodeId)
+            return;
+
+        var peerName = _peers.Find(status.FromNodeId)?.UserName ?? "Peer";
+        ProgressChanged?.Invoke(this, new TransferProgress
+        {
+            TransferId = status.TransferId,
+            PeerName = peerName,
+            PeerNodeId = transfer.PeerNodeId,
+            IsIncoming = false,
+            FileName = status.FileName,
+            BytesTransferred = status.State == "completed" ? transfer.Offer.TotalBytes : status.BytesTransferred,
+            TotalBytes = transfer.Offer.TotalBytes,
+            State = status.State,
+            Error = status.Error
+        });
+    }
+
+    public async Task ServeFileAsync(HttpContext context, Guid transferId, string fileId)
+    {
+        if (!_outgoing.TryGetValue(transferId, out var transfer) ||
+            transfer.ExpiresUtc < _options.TimeProvider.GetUtcNow())
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        var query = context.Request.Query;
+        var token = query["token"].ToString();
+        var nodeId = query["nodeId"].ToString();
+        var tsRaw = query["ts"].ToString();
+        var sig = query["sig"].ToString();
+        if (!long.TryParse(tsRaw, out var ts) ||
+            !_auth.VerifyDownloadSignature(nodeId, ts, sig))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var file = transfer.Files.FirstOrDefault(f => f.FileId == fileId);
+        if (file is null || !CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.UTF8.GetBytes(file.Token), System.Text.Encoding.UTF8.GetBytes(token)))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        if (!File.Exists(file.FullPath))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        await using var stream = new FileStream(file.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var length = stream.Length;
+        var start = 0L;
+        var end = length - 1;
+
+        context.Response.Headers.AcceptRanges = "bytes";
+        context.Response.ContentType = "application/octet-stream";
+        context.Response.Headers.ContentDisposition =
+            $"attachment; filename*=UTF-8''{Uri.EscapeDataString(Path.GetFileName(file.RelativePath))}";
+
+        if (context.Request.Headers.Range.Count > 0 &&
+            RangeHeaderValue.TryParse(context.Request.Headers.Range, out var range) &&
+            range.Ranges.Count == 1)
+        {
+            var requested = range.Ranges.First();
+            start = requested.From ?? 0;
+            if (requested.To is { } to)
+                end = Math.Min(to, length - 1);
+            if (start >= length)
+            {
+                context.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
+                context.Response.Headers.ContentRange = $"bytes */{length}";
+                return;
+            }
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange = $"bytes {start}-{end}/{length}";
+        }
+        else
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+        }
+
+        context.Response.ContentLength = end - start + 1;
+        stream.Seek(start, SeekOrigin.Begin);
+        var remaining = end - start + 1;
+        var buffer = new byte[81920];
+        while (remaining > 0)
+        {
+            var toRead = (int)Math.Min(buffer.Length, remaining);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, toRead), context.RequestAborted).ConfigureAwait(false);
+            if (read == 0)
+                break;
+            await context.Response.Body.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
+            remaining -= read;
+        }
+    }
+
+    private static IEnumerable<(string FullPath, string RelativePath)> Expand(string path)
+    {
+        if (File.Exists(path))
+        {
+            yield return (path, Path.GetFileName(path));
+            yield break;
+        }
+        if (!Directory.Exists(path))
+            yield break;
+
+        var root = Path.TrimEndingDirectorySeparator(path);
+        var baseName = Path.GetFileName(root);
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            if (file.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+            yield return (file, $"{baseName}/{relative}");
+        }
+    }
+
+    public static string SanitizeSegment(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "unknown";
+        var invalid = Path.GetInvalidFileNameChars().Concat(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }).ToHashSet();
+        var cleaned = new string(value.Select(c => invalid.Contains(c) || char.IsControl(c) ? '_' : c).ToArray()).Trim();
+        return cleaned.Length == 0 ? "unknown" : cleaned;
+    }
+
+    public static string SafeCombine(string root, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+            throw new InvalidDataException("Absolute paths are not allowed.");
+
+        var rawSegments = relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (rawSegments.Any(s => s is "." or ".."))
+            throw new InvalidDataException("Path escapes the download directory.");
+
+        var segments = rawSegments.Select(SanitizeSegment).ToArray();
+        if (segments.Length == 0)
+            throw new InvalidDataException("Empty file path in offer.");
+        var full = Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
+        var normalizedRoot = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(normalizedRoot, StringComparison.Ordinal))
+            throw new InvalidDataException("Path escapes the download directory.");
+        return full;
+    }
+
+    private static async Task<string> ComputeSha256Async(string path, CancellationToken ct)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private async Task ExpiryLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), _options.TimeProvider);
+        while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+        {
+            var now = _options.TimeProvider.GetUtcNow();
+            foreach (var (id, transfer) in _outgoing)
+            {
+                if (transfer.ExpiresUtc < now)
+                    _outgoing.TryRemove(id, out _);
+            }
+            foreach (var (id, transfer) in _incoming)
+            {
+                if (transfer.Offer.ExpiresUtc < now && transfer.Task is null)
+                    _incoming.TryRemove(id, out _);
+            }
+        }
+    }
+
+    private bool _disposed;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        await _cts.CancelAsync().ConfigureAwait(false);
+        if (_expiryLoop is not null)
+        {
+            try { await _expiryLoop.ConfigureAwait(false); } catch (OperationCanceledException) { }
+        }
+        foreach (var transfer in _incoming.Values)
+        {
+            transfer.Cancellation.Cancel();
+            transfer.Cancellation.Dispose();
+        }
+        _http.Dispose();
+        _events.FileOfferReceived -= OnOfferReceived;
+        _events.FileOfferAnswered -= OnOfferAnswered;
+        _events.TransferStatusReceived -= OnTransferStatus;
+        _cts.Dispose();
+    }
+}
