@@ -13,13 +13,19 @@ public sealed class HubConnectionPool : IAsyncDisposable
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private readonly NodeIdentity _identity;
     private readonly LanKeyAuthenticator _auth;
+    private readonly MessengerOptions _options;
     private readonly ILogger<HubConnectionPool> _logger;
     private bool _disposed;
 
-    public HubConnectionPool(NodeIdentity identity, LanKeyAuthenticator auth, ILogger<HubConnectionPool> logger)
+    public HubConnectionPool(
+        NodeIdentity identity,
+        LanKeyAuthenticator auth,
+        MessengerOptions options,
+        ILogger<HubConnectionPool> logger)
     {
         _identity = identity;
         _auth = auth;
+        _options = options;
         _logger = logger;
     }
 
@@ -51,7 +57,7 @@ public sealed class HubConnectionPool : IAsyncDisposable
             _connections[peer.NodeId] = connection;
             try
             {
-                await connection.StartAsync(ct).ConfigureAwait(false);
+                await StartAsync(connection, peer, ct).ConfigureAwait(false);
                 return connection;
             }
             catch
@@ -64,6 +70,21 @@ public sealed class HubConnectionPool : IAsyncDisposable
         finally
         {
             _connectGate.Release();
+        }
+    }
+
+    private async Task StartAsync(IPeerConnection connection, PeerInfo peer, CancellationToken ct)
+    {
+        using var deadline = new CancellationTokenSource(_options.ConnectTimeout, _options.TimeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        try
+        {
+            await connection.StartAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"Connecting to peer {peer.NodeId} timed out after {_options.ConnectTimeout}.");
         }
     }
 

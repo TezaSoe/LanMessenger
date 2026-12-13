@@ -1,11 +1,51 @@
 using System.Collections.Concurrent;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.Time.Testing;
+using Messenger.Core.Hosting;
 using Messenger.Core.Models;
+using Messenger.Core.Networking;
 using Xunit;
 
 namespace Messenger.Core.Tests;
 
 public class MessagingTests
 {
+    /// <summary>A peer that refuses the handshake at once, like a host that is off — no socket, no waiting.</summary>
+    private sealed class UnreachableConnection : IPeerConnection
+    {
+        public HubConnectionState State => HubConnectionState.Disconnected;
+
+        public Task StartAsync(CancellationToken ct = default) =>
+            throw new TimeoutException("peer is unreachable");
+
+        public Task InvokeAsync(string method, object?[] args, CancellationToken ct = default) =>
+            throw new InvalidOperationException("not connected");
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// A node whose only peer never answers. The fake clock keeps the peer from expiring however long
+    /// the delivery takes, so the test measures retry behaviour and not peer timeouts or socket latency.
+    /// </summary>
+    private static async Task<MessengerNode> AddNodeWithUnreachablePeerAsync(TestCluster cluster)
+    {
+        var clock = new FakeTimeProvider();
+        var node = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(),
+            TestCluster.NextDiscoveryPort(), timeProvider: clock);
+        node.Connections.ConnectFactory = _ => new UnreachableConnection();
+        node.Peers.Upsert(new PeerInfo
+        {
+            NodeId = "offline-peer",
+            UserName = "Offline",
+            HostName = "nowhere",
+            HubPort = 1,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = clock.GetUtcNow()
+        });
+        return node;
+    }
+
     [Fact]
     public async Task Message_is_delivered_acknowledged_and_persisted()
     {
@@ -94,17 +134,7 @@ public class MessagingTests
     public async Task Offline_messages_are_queued_then_marked_failed_after_retries()
     {
         await using var cluster = new TestCluster();
-        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
-
-        a.Peers.Upsert(new PeerInfo
-        {
-            NodeId = "offline-peer",
-            UserName = "Offline",
-            HostName = "nowhere",
-            HubPort = 1,
-            Addresses = ["127.0.0.1"],
-            LastSeenUtc = DateTimeOffset.UtcNow
-        });
+        var a = await AddNodeWithUnreachablePeerAsync(cluster);
 
         var sent = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "are you there?"));
         Assert.Equal(MessageState.Pending, sent.State);
@@ -120,17 +150,7 @@ public class MessagingTests
     public async Task Retrying_one_message_targets_only_that_message()
     {
         await using var cluster = new TestCluster();
-        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
-
-        a.Peers.Upsert(new PeerInfo
-        {
-            NodeId = "offline-peer",
-            UserName = "Offline",
-            HostName = "nowhere",
-            HubPort = 1,
-            Addresses = ["127.0.0.1"],
-            LastSeenUtc = DateTimeOffset.UtcNow
-        });
+        var a = await AddNodeWithUnreachablePeerAsync(cluster);
 
         var first = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "first"));
         var second = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "second"));
