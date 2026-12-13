@@ -24,6 +24,7 @@ public sealed class MessageService : IAsyncDisposable
     private readonly NodeEvents _events;
     private readonly ILogger<MessageService> _logger;
     private readonly LanKeyAuthenticator _auth;
+    private readonly Func<Exception, string?> _localNetworkHint;
     private readonly ConcurrentDictionary<Guid, int> _attempts = new();
     private readonly ConcurrentDictionary<Guid, byte> _inFlight = new();
     private readonly SemaphoreSlim _retryGate = new(1, 1);
@@ -32,7 +33,8 @@ public sealed class MessageService : IAsyncDisposable
     private Task? _retryLoop;
 
     public MessageService(NodeIdentity identity, MessengerOptions options, IMessageStore store, HubConnectionPool connections,
-        PeerRegistry peers, NodeEvents events, LanKeyAuthenticator auth, ILogger<MessageService> logger)
+        PeerRegistry peers, NodeEvents events, LanKeyAuthenticator auth, ILogger<MessageService> logger,
+        Func<Exception, string?>? localNetworkHint = null)
     {
         _identity = identity;
         _options = options;
@@ -42,6 +44,7 @@ public sealed class MessageService : IAsyncDisposable
         _events = events;
         _auth = auth;
         _logger = logger;
+        _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
 
         _events.MessageReceived += OnRemoteMessage;
         _events.MessageStateChanged += OnRemoteStateChanged;
@@ -209,6 +212,11 @@ public sealed class MessageService : IAsyncDisposable
     /// </summary>
     private string? DescribeRejection(PeerInfo peer, Exception error)
     {
+        // macOS Local Network permission: discovery sees the peer, every connect fails at once with
+        // "No route to host". That is a permission block on this machine, not an offline peer.
+        if (_localNetworkHint(error) is { } hint)
+            return hint;
+
         if (!_auth.Enabled || error is not PeerConnectionClosedException)
             return null;
 

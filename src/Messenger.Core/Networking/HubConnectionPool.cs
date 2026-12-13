@@ -121,22 +121,14 @@ public sealed class HubConnectionPool : IAsyncDisposable
         var url = $"http://{address}:{peer.HubPort}/hub?nodeId={Uri.EscapeDataString(_identity.NodeId)}&ts={ts}&sig={sig}";
 
         var hub = new HubConnectionBuilder()
-            .WithUrl(url)
+            .WithUrl(url, options => options.HttpMessageHandlerFactory = _ => new SocketsHttpHandler { UseProxy = false })
             .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)])
             .Build();
         return new SignalRPeerConnection(hub);
     }
 
-    private static string ChooseAddress(PeerInfo peer)
-    {
-        foreach (var raw in peer.Addresses)
-        {
-            if (IPAddress.TryParse(raw, out var ip) &&
-                ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
-                return ip.ToString();
-        }
-        return peer.PrimaryAddress;
-    }
+    private static string ChooseAddress(PeerInfo peer) =>
+        NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
 
     public async Task DropAsync(string nodeId)
     {

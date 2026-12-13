@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless.XUnit;
 using Messenger.App.Views;
 using System.Reflection;
@@ -164,6 +165,76 @@ public class MainWindowTests
         handle!.Invoke(null, [Avalonia.Controls.ApplicationLifetimes.ActivationKind.Reopen, window]);
 
         Assert.True(window.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Reopen_reaches_the_window_through_the_platform_activation_source()
+    {
+        var window = new MainWindow();
+        window.Show();
+        window.Hide();
+        Assert.False(window.IsVisible);
+
+        var source = new FakeActivationSource();
+        using var subscription = App.AttachActivationHandling(window, source);
+        Assert.NotNull(subscription);
+
+        source.Raise(ActivationKind.Reopen);
+
+        Assert.True(window.IsVisible);
+        Assert.True(source.LeftBackground, "a Dock click must bring the app out of the background too");
+    }
+
+    [AvaloniaFact]
+    public void Activation_is_taken_from_the_application_feature_not_the_desktop_lifetime()
+    {
+        // Avalonia 12 exposes IActivatableLifetime as an application feature and the classic desktop
+        // lifetime does not implement it: reading it from the lifetime (the old startup code) yields
+        // null, so no handler was ever attached and the Dock click did nothing.
+        var application = Application.Current!;
+        Assert.IsNotAssignableFrom<Avalonia.Controls.ApplicationLifetimes.IActivatableLifetime>(
+            application.ApplicationLifetime);
+        Assert.Same(App.ActivatableLifetime(application),
+            application.TryGetFeature(typeof(Avalonia.Controls.ApplicationLifetimes.IActivatableLifetime)));
+        Assert.Equal(App.ActivationSource(application) is not null, App.ActivatableLifetime(application) is not null);
+    }
+
+    [AvaloniaFact]
+    public void Without_a_platform_activation_source_nothing_is_attached()
+    {
+        var window = new MainWindow();
+
+        Assert.Null(App.AttachActivationHandling(window, null));
+    }
+
+    private sealed class FakeActivationSource : Messenger.App.Services.IActivationSource
+    {
+        private readonly List<Action<ActivationKind>> _handlers = [];
+
+        public bool LeftBackground { get; private set; }
+
+        public IDisposable Subscribe(Action<ActivationKind> onActivated)
+        {
+            _handlers.Add(onActivated);
+            return new Unsubscribe(() => _handlers.Remove(onActivated));
+        }
+
+        public bool TryLeaveBackground()
+        {
+            LeftBackground = true;
+            return true;
+        }
+
+        public void Raise(ActivationKind kind)
+        {
+            foreach (var handler in _handlers.ToList())
+                handler(kind);
+        }
+
+        private sealed class Unsubscribe(Action action) : IDisposable
+        {
+            public void Dispose() => action();
+        }
     }
 
     [Fact]

@@ -77,6 +77,50 @@ macOS bundles are built only on macOS (`sips`, `iconutil`, `codesign`); elsewher
 zipped as plain publish output. The bundle is ad-hoc signed, so on first launch use
 right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/LAN Messenger.app"`.
 
+## Troubleshooting
+
+### macOS: messages or files fail with "No route to host" although the peer is listed
+
+macOS asks for permission before an app may use the local network. Discovery (UDP multicast) keeps
+working while TCP connections to peers are blocked, so the failure looks like a dead network:
+`HttpRequestException: No route to host (192.168.1.18:2426)` even though `nc 192.168.1.18 2426`
+from Terminal succeeds. The app reports this case on the failed message, in the status bar and in the
+transfer error:
+
+> macOS blocked local network access. Enable LAN Messenger in System Settings > Privacy & Security >
+> Local Network, then quit and reopen the app (a restart may be needed).
+
+Fix: System Settings → Privacy & Security → Local Network → enable LAN Messenger, quit the app
+completely (not just close the window - also the menu bar icon) and start it again. macOS sometimes
+needs a restart before the permission takes effect. Ad-hoc signed builds get a new signature on every
+rebuild, so the permission can be asked for again after replacing the `.app`; keep the app in one
+place (e.g. `/Applications`) and keep its bundle identifier (`org.lanmessenger.LanMessenger`) stable.
+
+### macOS: Dock icon or Finder does not bring the window back after hiding it to the tray
+
+A Dock or Finder click on a running app is a reopen request, not a second launch, so it has to be
+handled by activation events. Every activation event, the macOS reopen hook and every show request are
+logged at Information level to `<app data>/logs/messenger-*.log` under the category
+`Messenger.App.Activation`, e.g.:
+
+```text
+Activation: Reopen received.
+Show: requested; visible=False, state=Normal.
+Show: done; visible=True, state=Normal, active=True.
+```
+
+If the log shows nothing on a Dock click, the platform did not deliver the event; the app installs its
+own `applicationShouldHandleReopen:hasVisibleWindows:` hook for that case (`LANMESSENGER_MACOS_REOPEN_HOOK=0`
+disables it). A Dock click with the app in the background still shows the window.
+
+### A peer is listed but its address is unusable
+
+Addresses are chosen per peer: link-local (169.254.x.x) and loopback entries are skipped and an address
+inside one of this machine's own subnets is preferred, so a peer that advertises several interfaces
+(a VPN or Tailscale utun, a disconnected adapter) is still reachable. Tunnels and link-local addresses
+are also left out of our own advertisement in discovery. The app never sends LAN traffic through a
+proxy.
+
 ## CI
 
 `.github/workflows/ci.yml` builds and tests on Ubuntu, Windows and macOS for every push and pull

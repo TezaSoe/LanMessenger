@@ -95,8 +95,12 @@ package_macos() {
     done
     iconutil -c icns "$iconset" -o "$app/Contents/Resources/LanMessenger.icns"
 
-    # Ad-hoc signature: enough for the app to run, not notarised for Gatekeeper.
-    codesign --force --deep --sign - "$app" >/dev/null 2>&1 || echo "  ! ad-hoc codesign failed" >&2
+    # Ad-hoc signature: enough for the app to run, not notarised for Gatekeeper. The identifier is
+    # pinned to the bundle id on purpose: macOS keys the Local Network permission (and other TCC
+    # entries) to the bundle identifier and signature, so an app that changes identity on every
+    # build silently loses its permission.
+    codesign --force --deep --sign - --identifier org.lanmessenger.LanMessenger "$app" >/dev/null 2>&1 \
+        || echo "  ! ad-hoc codesign failed" >&2
 
     local zip="$ARTIFACTS/LanMessenger-$VERSION-$rid.zip"
     rm -f "$zip"

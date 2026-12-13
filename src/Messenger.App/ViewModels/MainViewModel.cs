@@ -264,6 +264,8 @@ public partial class MainViewModel : ObservableObject
         {
             message.State = change.State;
             message.Failure = change.State == MessageState.Failed ? change.Reason : null;
+            if (message.Failure is not null)
+                StatusText = message.Failure;
             if (change.State == MessageState.Read && _peerIndex.TryGetValue(change.PeerNodeId, out var peer))
                 peer.Unread = 0;
         }
@@ -311,6 +313,8 @@ public partial class MainViewModel : ObservableObject
             transfer.SavedPath = progress.LocalPath;
         transfer.FileName = progress.FileName;
         transfer.Error = progress.Error;
+        if (progress.State == "failed" && !string.IsNullOrEmpty(progress.Error))
+            StatusText = progress.Error;
         if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "failed")
             transfer.State = progress.State;
     });

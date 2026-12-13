@@ -45,6 +45,7 @@ public sealed class FileTransferService : IAsyncDisposable
     private readonly NodeEvents _events;
     private readonly ILogger<FileTransferService> _logger;
     private readonly HttpClient _http;
+    private readonly Func<Exception, string?> _localNetworkHint;
     private readonly ConcurrentDictionary<Guid, OutgoingTransfer> _outgoing = new();
     private readonly ConcurrentDictionary<Guid, IncomingTransfer> _incoming = new();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
@@ -60,7 +61,8 @@ public sealed class FileTransferService : IAsyncDisposable
 
     public FileTransferService(MessengerOptions options, NodeIdentity identity, PeerRegistry peers,
         HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger,
-        ITransferStore? transferStore = null, HttpMessageHandler? httpHandler = null)
+        ITransferStore? transferStore = null, HttpMessageHandler? httpHandler = null,
+        Func<Exception, string?>? localNetworkHint = null)
     {
         _options = options;
         _identity = identity;
@@ -70,8 +72,9 @@ public sealed class FileTransferService : IAsyncDisposable
         _events = events;
         _logger = logger;
         _store = transferStore;
+        _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
         _http = new HttpClient(httpHandler ??
-            new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = options.ConnectTimeout })
+            new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = options.ConnectTimeout, UseProxy = false })
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -470,8 +473,7 @@ public sealed class FileTransferService : IAsyncDisposable
     private async Task<long> DownloadFileAsync(PeerInfo peer, FileOfferDto offer, FileEntryDto entry,
         string partial, long offset, long alreadyReceived, CancellationToken ct)
     {
-        var address = peer.Addresses.FirstOrDefault(a => IPAddress.TryParse(a, out var ip) &&
-            ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ?? peer.PrimaryAddress;
+        var address = NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
         var ts = _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds();
         var sig = Uri.EscapeDataString(_auth.BuildDownloadSignature(_identity.NodeId, ts));
         var url = $"http://{address}:{peer.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
@@ -532,6 +534,11 @@ public sealed class FileTransferService : IAsyncDisposable
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new TimeoutException("Sender did not respond.");
+        }
+        catch (HttpRequestException ex) when (_localNetworkHint(ex) is { } hint)
+        {
+            // macOS Local Network permission missing: "No route to host" is a permission block, not a dead peer.
+            throw new TimeoutException(hint);
         }
         catch (HttpRequestException ex) when (ex.InnerException is TimeoutException || ex.HttpRequestError == HttpRequestError.ConnectionError)
         {

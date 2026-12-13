@@ -3,9 +3,12 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
+using Microsoft.Extensions.Logging;
+using Messenger.App.Services;
 using Messenger.App.ViewModels;
 using Messenger.App.Views;
 using Messenger.Core;
+using Messenger.Core.Diagnostics;
 using Messenger.Core.Hosting;
 using Messenger.Core.Instance;
 using Messenger.Core.Storage;
@@ -17,6 +20,9 @@ public partial class App : Application
     private MessengerNode? _node;
     private InstanceLock? _instanceLock;
     private InstanceServer? _instanceServer;
+    private FileLoggerProvider? _activationLog;
+    private ILogger? _activationLogger;
+    private IDisposable? _activationSubscription;
     private bool _trayAvailable;
     private TrayIcon? _tray;
 
@@ -93,14 +99,15 @@ public partial class App : Application
             window.DataContext = viewModel;
             window.AttachViewModel(viewModel);
             SetupTray(window, desktop, settings.MinimizeToTray);
-            if (desktop is IActivatableLifetime activatable)
-                activatable.Activated += (_, e) => HandleActivation(e.Kind, window);
+            AttachActivationHandling(window);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
 
             desktop.Exit += async (_, _) =>
             {
+                _activationSubscription?.Dispose();
+                _activationLog?.Dispose();
                 if (_node is not null)
                     await _node.DisposeAsync();
                 if (_instanceServer is not null)
@@ -159,7 +166,8 @@ public partial class App : Application
         switch (command)
         {
             case InstanceCommand.Show:
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowWindow(window));
+                _activationLogger?.LogInformation("Activation: Show requested by a second launch.");
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowWindow(window, _activationLogger));
                 break;
             case InstanceCommand.Shutdown:
                 // Let the reply reach the other process before this one exits.
@@ -173,21 +181,84 @@ public partial class App : Application
         return new InstanceReply(true, AppVersion(), ProcessId: Environment.ProcessId);
     }
 
+    /// <summary>Subscribes to activation events and, on macOS, installs the reopen fallback.</summary>
+    private void AttachActivationHandling(MainWindow window)
+    {
+        try
+        {
+            _activationLog = new FileLoggerProvider(Path.Combine(MessengerOptions.DefaultDataDirectory(), "logs"));
+            _activationLogger = _activationLog.CreateLogger("Messenger.App.Activation");
+        }
+        catch (Exception ex)
+        {
+            _activationLog = null;
+            _activationLogger = null;
+            System.Diagnostics.Trace.TraceWarning($"Activation log unavailable: {ex.Message}");
+        }
+
+        _activationSubscription = AttachActivationHandling(window, ActivationSource(Current), _activationLogger);
+        if (OperatingSystem.IsMacOS())
+            MacReopenHook.TryInstall(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowWindow(window, _activationLogger)), _activationLogger);
+    }
+
+    /// <summary>
+    /// Avalonia 12 exposes activation as an optional application feature; the classic desktop lifetime
+    /// does not implement <see cref="IActivatableLifetime"/>, so testing the lifetime for it subscribes to
+    /// nothing and a Dock or Finder click after hiding to the tray is never seen.
+    /// </summary>
+    public static IActivationSource? ActivationSource(Application? application) =>
+        ActivatableLifetime(application) is { } lifetime ? new AvaloniaActivationSource(lifetime) : null;
+
+    public static IActivatableLifetime? ActivatableLifetime(Application? application) =>
+        application?.TryGetFeature(typeof(IActivatableLifetime)) as IActivatableLifetime;
+
+    public static IDisposable? AttachActivationHandling(MainWindow window, IActivationSource? source, ILogger? logger = null)
+    {
+        if (source is null)
+        {
+            logger?.LogInformation("Activation: no activatable lifetime feature on this platform.");
+            return null;
+        }
+
+        var subscription = source.Subscribe(kind =>
+        {
+            logger?.LogInformation("Activation: {Kind} received.", kind);
+            HandleActivation(kind, window, source);
+            logger?.LogInformation("Activation: {Kind} handled; window visible={Visible}, state={State}, active={Active}.",
+                kind, window.IsVisible, window.WindowState, window.IsActive);
+        });
+        logger?.LogInformation("Activation: subscribed to {Source}.", source.GetType().Name);
+        return subscription;
+    }
+
     /// <summary>
     /// macOS reopens the running app on a Dock or Finder click instead of starting a second
     /// process; route that through the same show path as the "Show it" reply.
     /// </summary>
-    public static void HandleActivation(ActivationKind kind, MainWindow window)
+    public static void HandleActivation(ActivationKind kind, MainWindow window) =>
+        HandleActivation(kind, window, null);
+
+    private static void HandleActivation(ActivationKind kind, MainWindow window, IActivationSource? source)
     {
-        if (kind == ActivationKind.Reopen)
-            ShowWindow(window);
+        if (kind != ActivationKind.Reopen)
+            return;
+
+        // The app itself can still be in the background, not only the window hidden.
+        source?.TryLeaveBackground();
+        ShowWindow(window);
     }
 
-    private static void ShowWindow(MainWindow window)
+    private static void ShowWindow(MainWindow window, ILogger? logger = null)
     {
-        window.Show();
-        window.WindowState = WindowState.Normal;
+        logger?.LogInformation("Show: requested; visible={Visible}, state={State}.", window.IsVisible, window.WindowState);
+        if (!window.IsVisible || window.WindowState == WindowState.Minimized)
+        {
+            window.Show();
+            window.WindowState = WindowState.Normal;
+        }
         window.Activate();
+        logger?.LogInformation("Show: done; visible={Visible}, state={State}, active={Active}.",
+            window.IsVisible, window.WindowState, window.IsActive);
     }
 
     private void SetupTray(MainWindow window, IClassicDesktopStyleApplicationLifetime desktop, bool enabled)
@@ -200,7 +271,7 @@ public partial class App : Application
             var icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(iconUri));
             var menu = new NativeMenu();
             var show = new NativeMenuItem("Show Messenger");
-            show.Click += (_, _) => ShowWindow(window);
+            show.Click += (_, _) => ShowWindow(window, _activationLogger);
             var exit = new NativeMenuItem("Exit");
             exit.Click += (_, _) => desktop.Shutdown();
             menu.Items.Add(show);
@@ -215,7 +286,7 @@ public partial class App : Application
                 IsVisible = true
             };
             TrayIcon.SetIcons(this, new TrayIcons { _tray });
-            _tray.Clicked += (_, _) => ShowWindow(window);
+            _tray.Clicked += (_, _) => ShowWindow(window, _activationLogger);
             _trayAvailable = true;
         }
         catch

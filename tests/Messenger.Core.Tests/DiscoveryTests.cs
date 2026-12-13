@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
 using Messenger.Core.Hosting;
 using Messenger.Core.Models;
+using Messenger.Core.Networking;
 using Xunit;
 
 namespace Messenger.Core.Tests;
@@ -82,5 +85,56 @@ public class DiscoveryTests
 
         Assert.Null(a.Peers.Find(b.Self.NodeId));
         await b.DisposeAsync();
+    }
+
+    [Fact]
+    public void A_peer_address_in_our_own_subnet_wins_over_the_order_the_peer_advertised()
+    {
+        var local = new[] { IPNetwork.Parse("192.168.1.5/24") };
+        var peer = new[] { "10.9.9.9", "169.254.10.20", "192.168.1.18" };
+
+        Assert.Equal("192.168.1.18", NetworkAddresses.BestPeerAddress(peer, local));
+    }
+
+    [Fact]
+    public void Link_local_and_loopback_peer_addresses_are_not_chosen()
+    {
+        var local = new[] { IPNetwork.Parse("192.168.1.5/24") };
+        var peer = new[] { "169.254.3.4", "127.0.0.1", "10.0.0.7" };
+
+        Assert.Equal("10.0.0.7", NetworkAddresses.BestPeerAddress(peer, local));
+    }
+
+    [Fact]
+    public void Only_link_local_addresses_left_falls_back_to_the_first_one()
+    {
+        var peer = new[] { "169.254.3.4", "not-an-address" };
+
+        Assert.Equal("169.254.3.4", NetworkAddresses.BestPeerAddress(peer, []));
+        Assert.Null(NetworkAddresses.BestPeerAddress(["not-an-address"], []));
+        Assert.Null(NetworkAddresses.BestPeerAddress(null));
+    }
+
+    [Fact]
+    public void Advertised_local_addresses_are_lan_addresses_only()
+    {
+        var addresses = NetworkAddresses.LocalIPv4();
+
+        Assert.NotEmpty(addresses);
+        Assert.All(addresses, a =>
+            Assert.True(NetworkAddresses.IsLanAddress(IPAddress.Parse(a)), $"{a} is not a LAN address"));
+    }
+
+    [Fact]
+    public void A_macos_local_network_block_is_recognised_behind_an_http_exception()
+    {
+        var blocked = new HttpRequestException("No route to host",
+            new SocketException((int)SocketError.HostUnreachable));
+
+        Assert.Equal(LocalNetworkAccess.BlockedHint, LocalNetworkAccess.HintFor(blocked, onMacOS: true));
+        Assert.Null(LocalNetworkAccess.HintFor(blocked, onMacOS: false));
+        Assert.Null(LocalNetworkAccess.HintFor(new HttpRequestException("Connection refused",
+            new SocketException((int)SocketError.ConnectionRefused)), onMacOS: true));
+        Assert.Null(LocalNetworkAccess.HintFor(new TimeoutException("Sender did not respond."), onMacOS: true));
     }
 }

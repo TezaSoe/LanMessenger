@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Messenger.Core;
@@ -113,6 +114,21 @@ public class TransferTimeoutTests
         Assert.Equal(payload.Bytes, await File.ReadAllBytesAsync(saved));
     }
 
+    [Fact]
+    public async Task A_macos_local_network_block_fails_with_the_permission_hint()
+    {
+        using var harness = new Harness(ex => LocalNetworkAccess.HintFor(ex, onMacOS: true));
+        harness.Handler.Behaviour = (_, _) => throw new HttpRequestException("No route to host",
+            new SocketException((int)SocketError.HostUnreachable));
+
+        var failure = harness.WatchFailures();
+        await harness.StartAsync();
+
+        var progress = await failure.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("failed", progress.State);
+        Assert.Equal(LocalNetworkAccess.BlockedHint, progress.Error);
+    }
+
     private static HttpResponseMessage Response(Stream stream)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) };
@@ -142,7 +158,7 @@ public class TransferTimeoutTests
         public FileTransferService Service { get; }
         public NodeEvents Events { get; } = new();
 
-        public Harness()
+        public Harness(Func<Exception, string?>? localNetworkHint = null)
         {
             Directory.CreateDirectory(_root);
             Options = new MessengerOptions
@@ -165,7 +181,8 @@ public class TransferTimeoutTests
             var auth = new LanKeyAuthenticator(null);
             Service = new FileTransferService(Options, identity, peers,
                 new HubConnectionPool(identity, auth, Options, NullLogger<HubConnectionPool>.Instance),
-                auth, Events, NullLogger<FileTransferService>.Instance, transferStore: null, httpHandler: Handler);
+                auth, Events, NullLogger<FileTransferService>.Instance, transferStore: null, httpHandler: Handler,
+                localNetworkHint: localNetworkHint);
         }
 
         public FileOfferDto Offer(int size, string hash) => new()
