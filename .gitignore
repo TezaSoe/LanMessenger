@@ -1,0 +1,28 @@
+# Build output
+bin/
+obj/
+publish/
+artifacts/
+
+# IDE
+.vs/
+*.user
+*.suo
+.idea/
+
+# Test / coverage
+TestResults/
+coverage/
+*.trx
+
+# Local data and logs
+logs/
+*.db
+*.db-shm
+*.db-wal
+
+# OS
+.DS_Store
+
+# Keep publish scripts but not their output
+build/out/

@@ -1,0 +1,118 @@
+using System.Collections.Concurrent;
+using Messenger.Core.Models;
+using Xunit;
+
+namespace Messenger.Core.Tests;
+
+public class MessagingTests
+{
+    [Fact]
+    public async Task Message_is_delivered_acknowledged_and_persisted()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
+
+        var received = new TaskCompletionSource<ChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Messaging.MessageReceived += (_, message) => received.TrySetResult(message);
+        var delivered = new TaskCompletionSource<MessageStateChanged>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Messaging.MessageStateChanged += (_, change) =>
+        {
+            if (change.State == MessageState.Delivered)
+                delivered.TrySetResult(change);
+        };
+
+        var sent = await a.Messaging.SendTextAsync([b.Self.NodeId], "hello over the LAN");
+        var message = Assert.Single(sent);
+
+        var incoming = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("hello over the LAN", incoming.Text);
+        Assert.Equal(a.Self.NodeId, incoming.PeerNodeId);
+        Assert.True(incoming.IsIncoming);
+
+        var ack = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(message.Id, ack.MessageId);
+
+        var history = await b.Messaging.GetConversationAsync(a.Self.NodeId);
+        Assert.Contains(history, m => m.Id == message.Id && m.Text == "hello over the LAN");
+    }
+
+    [Fact]
+    public async Task Message_reaches_multiple_recipients_individually()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+        var c = await cluster.AddNodeAsync("Carol", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Snapshot.Count == 2 && b.Peers.Find(a.Self.NodeId) is not null && c.Peers.Find(a.Self.NodeId) is not null));
+
+        var bMessages = new ConcurrentBag<ChatMessage>();
+        var cMessages = new ConcurrentBag<ChatMessage>();
+        b.Messaging.MessageReceived += (_, m) => bMessages.Add(m);
+        c.Messaging.MessageReceived += (_, m) => cMessages.Add(m);
+
+        await a.Messaging.SendTextAsync([b.Self.NodeId, c.Self.NodeId], "broadcast-ish");
+
+        Assert.True(await TestCluster.WaitUntilAsync(() => bMessages.Count == 1 && cMessages.Count == 1));
+        Assert.Equal("broadcast-ish", bMessages.Single().Text);
+        Assert.Equal("broadcast-ish", cMessages.Single().Text);
+    }
+
+    [Fact]
+    public async Task Read_receipt_propagates_to_the_sender()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
+
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Messaging.MessageReceived += (_, _) => delivered.TrySetResult();
+        var read = new TaskCompletionSource<MessageStateChanged>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Messaging.MessageStateChanged += (_, change) =>
+        {
+            if (change.State == MessageState.Read)
+                read.TrySetResult(change);
+        };
+
+        var sent = Assert.Single(await a.Messaging.SendTextAsync([b.Self.NodeId], "read me"));
+        await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await b.Messaging.MarkIncomingReadAsync(a.Self.NodeId);
+        var receipt = await read.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(sent.Id, receipt.MessageId);
+    }
+
+    [Fact]
+    public async Task Offline_messages_are_queued_then_marked_failed_after_retries()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+
+        a.Peers.Upsert(new PeerInfo
+        {
+            NodeId = "offline-peer",
+            UserName = "Offline",
+            HostName = "nowhere",
+            HubPort = 1,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = DateTimeOffset.UtcNow
+        });
+
+        var sent = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "are you there?"));
+        Assert.Equal(MessageState.Pending, sent.State);
+
+        for (var i = 0; i < 5; i++)
+            await a.Messaging.RetryPendingAsync();
+
+        var history = await a.Messaging.GetConversationAsync("offline-peer");
+        Assert.Equal(MessageState.Failed, history.Single().State);
+    }
+}

@@ -1,0 +1,71 @@
+using System.Text.Json;
+using Messenger.Core.Models;
+
+namespace Messenger.Core.Storage;
+
+public interface ISettingsStore
+{
+    Task<AppSettings> LoadAsync(CancellationToken ct = default);
+    Task SaveAsync(AppSettings settings, CancellationToken ct = default);
+}
+
+public interface IMessageStore
+{
+    /// <summary>Stores a message, replacing one with the same id. Returns true when it was new.</summary>
+    Task<bool> SaveMessageAsync(ChatMessage message, CancellationToken ct = default);
+    Task UpdateMessageStateAsync(Guid messageId, MessageState state, CancellationToken ct = default);
+    Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, int limit = 500, CancellationToken ct = default);
+    Task<IReadOnlyList<ChatMessage>> GetRecentAsync(int limit = 200, CancellationToken ct = default);
+    Task<IReadOnlyList<ChatMessage>> GetPendingAsync(CancellationToken ct = default);
+    Task DeleteMessageAsync(Guid messageId, CancellationToken ct = default);
+}
+
+public sealed class JsonSettingsStore : ISettingsStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private readonly string _path;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public JsonSettingsStore(string dataDirectory)
+    {
+        Directory.CreateDirectory(dataDirectory);
+        _path = Path.Combine(dataDirectory, "settings.json");
+    }
+
+    public async Task<AppSettings> LoadAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!File.Exists(_path))
+                return new AppSettings();
+            await using var stream = File.OpenRead(_path);
+            return await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, ct).ConfigureAwait(false)
+                   ?? new AppSettings();
+        }
+        catch (JsonException)
+        {
+            return new AppSettings();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SaveAsync(AppSettings settings, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var temp = _path + ".tmp";
+            await using (var stream = File.Create(temp))
+                await JsonSerializer.SerializeAsync(stream, settings, JsonOptions, ct).ConfigureAwait(false);
+            File.Move(temp, _path, overwrite: true);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+}

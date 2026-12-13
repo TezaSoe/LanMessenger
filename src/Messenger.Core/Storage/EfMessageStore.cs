@@ -1,0 +1,155 @@
+using Microsoft.EntityFrameworkCore;
+using Messenger.Core.Models;
+
+namespace Messenger.Core.Storage;
+
+public sealed class MessageRecord
+{
+    public Guid Id { get; set; }
+    public string LocalNodeId { get; set; } = "";
+    public string PeerNodeId { get; set; } = "";
+    public string PeerName { get; set; } = "";
+    public string Text { get; set; } = "";
+    public long TimestampUnixMs { get; set; }
+    public MessageState State { get; set; }
+    public bool IsIncoming { get; set; }
+}
+
+public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> options) : DbContext(options)
+{
+    public DbSet<MessageRecord> Messages => Set<MessageRecord>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<MessageRecord>(entity =>
+        {
+            entity.ToTable("Messages");
+            entity.HasKey(m => m.Id);
+            entity.Property(m => m.LocalNodeId).HasMaxLength(64).IsRequired();
+            entity.Property(m => m.PeerNodeId).HasMaxLength(64).IsRequired();
+            entity.Property(m => m.PeerName).HasMaxLength(256);
+            entity.Property(m => m.Text).IsRequired();
+            entity.Property(m => m.State).HasConversion<int>();
+            entity.HasIndex(m => new { m.LocalNodeId, m.PeerNodeId, m.TimestampUnixMs });
+            entity.HasIndex(m => m.State);
+        });
+    }
+}
+
+public sealed class MessengerDbContextFactory : Microsoft.EntityFrameworkCore.Design.IDesignTimeDbContextFactory<MessengerDbContext>
+{
+    public MessengerDbContext CreateDbContext(string[] args)
+    {
+        var path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LanMessenger", "design.db");
+        var options = new DbContextOptionsBuilder<MessengerDbContext>()
+            .UseSqlite($"Data Source={path}")
+            .Options;
+        return new MessengerDbContext(options);
+    }
+}
+
+public sealed class EfMessageStore(IDbContextFactory<MessengerDbContext> factory) : IMessageStore
+{
+    public async Task<bool> SaveMessageAsync(ChatMessage message, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var existing = await db.Messages.FindAsync([message.Id], ct).ConfigureAwait(false);
+        var isNew = existing is null;
+        if (existing is null)
+        {
+            db.Messages.Add(ToRecord(message));
+        }
+        else
+        {
+            var updated = ToRecord(message);
+            existing.LocalNodeId = updated.LocalNodeId;
+            existing.PeerNodeId = updated.PeerNodeId;
+            existing.PeerName = updated.PeerName;
+            existing.Text = updated.Text;
+            existing.TimestampUnixMs = updated.TimestampUnixMs;
+            existing.State = updated.State;
+            existing.IsIncoming = updated.IsIncoming;
+        }
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        return isNew;
+    }
+
+    public async Task UpdateMessageStateAsync(Guid messageId, MessageState state, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var record = await db.Messages.FindAsync([messageId], ct).ConfigureAwait(false);
+        if (record is null)
+            return;
+        record.State = state;
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, int limit = 500, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Messages
+            .Where(m => m.PeerNodeId == peerNodeId)
+            .OrderByDescending(m => m.TimestampUnixMs)
+            .Take(limit)
+            .ToListAsync(ct).ConfigureAwait(false);
+        records.Reverse();
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> GetRecentAsync(int limit = 200, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Messages
+            .OrderByDescending(m => m.TimestampUnixMs)
+            .Take(limit)
+            .ToListAsync(ct).ConfigureAwait(false);
+        records.Reverse();
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> GetPendingAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Messages
+            .Where(m => !m.IsIncoming && (m.State == MessageState.Pending || m.State == MessageState.Failed))
+            .OrderBy(m => m.TimestampUnixMs)
+            .ToListAsync(ct).ConfigureAwait(false);
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task DeleteMessageAsync(Guid messageId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var record = await db.Messages.FindAsync([messageId], ct).ConfigureAwait(false);
+        if (record is null)
+            return;
+        db.Messages.Remove(record);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    private static MessageRecord ToRecord(ChatMessage message) => new()
+    {
+        Id = message.Id,
+        LocalNodeId = message.LocalNodeId,
+        PeerNodeId = message.PeerNodeId,
+        PeerName = message.PeerName,
+        Text = message.Text,
+        TimestampUnixMs = message.TimestampUtc.ToUnixTimeMilliseconds(),
+        State = message.State,
+        IsIncoming = message.IsIncoming
+    };
+
+    private static ChatMessage ToModel(MessageRecord record) => new()
+    {
+        Id = record.Id,
+        LocalNodeId = record.LocalNodeId,
+        PeerNodeId = record.PeerNodeId,
+        PeerName = record.PeerName,
+        Text = record.Text,
+        TimestampUtc = DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs),
+        State = record.State,
+        IsIncoming = record.IsIncoming
+    };
+}

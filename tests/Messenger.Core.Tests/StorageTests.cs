@@ -1,0 +1,173 @@
+using Microsoft.EntityFrameworkCore;
+using Messenger.Core;
+using Messenger.Core.Models;
+using Messenger.Core.Storage;
+using Xunit;
+
+namespace Messenger.Core.Tests;
+
+public sealed class StorageTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "lanmessenger-tests-" + Guid.NewGuid().ToString("N"));
+
+    public StorageTests() => Directory.CreateDirectory(_directory);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); }
+        catch (IOException) { }
+    }
+
+    private IDbContextFactory<MessengerDbContext> CreateFactory(string? databasePath = null)
+    {
+        var path = databasePath ?? Path.Combine(_directory, "messages.db");
+        var options = new DbContextOptionsBuilder<MessengerDbContext>()
+            .UseSqlite($"Data Source={path}")
+            .Options;
+        return new TestDbContextFactory(options);
+    }
+
+    private static ChatMessage Message(string peer, MessageState state = MessageState.Pending,
+        bool incoming = false, DateTimeOffset? at = null, string text = "hi", Guid? id = null) => new()
+    {
+        Id = id ?? Guid.NewGuid(),
+        LocalNodeId = "local",
+        PeerNodeId = peer,
+        PeerName = peer,
+        Text = text,
+        TimestampUtc = at ?? DateTimeOffset.UtcNow,
+        State = state,
+        IsIncoming = incoming
+    };
+
+    [Fact]
+    public async Task Migration_creates_schema_and_applies_only_once()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            Assert.Contains("20261213020924_InitialCreate", await db.Database.GetPendingMigrationsAsync());
+            await db.Database.MigrateAsync();
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+            Assert.Contains("20261213020924_InitialCreate", await db.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(0, await db.Messages.CountAsync());
+        }
+
+        var reopened = CreateFactory();
+        await using (var db = await reopened.CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+            Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Messages_roundtrip_ordered_and_filtered_by_peer()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+
+        var store = new EfMessageStore(factory);
+        var t0 = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var first = Message("peer-a", MessageState.Sent, at: t0, text: "one");
+        var second = Message("peer-a", MessageState.Delivered, incoming: true, at: t0.AddMinutes(1), text: "two");
+        var other = Message("peer-b", at: t0.AddMinutes(2), text: "other");
+        await store.SaveMessageAsync(first);
+        await store.SaveMessageAsync(second);
+        await store.SaveMessageAsync(other);
+
+        var conversation = await store.GetConversationAsync("peer-a");
+        Assert.Equal(["one", "two"], conversation.Select(m => m.Text));
+        Assert.True(conversation[1].IsIncoming);
+        Assert.Equal(MessageState.Delivered, conversation[1].State);
+
+        var recent = await store.GetRecentAsync();
+        Assert.Equal(["one", "two", "other"], recent.Select(m => m.Text));
+        Assert.Equal(["two", "other"], (await store.GetRecentAsync(limit: 2)).Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task Save_same_message_id_updates_instead_of_duplicating()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+
+        var store = new EfMessageStore(factory);
+        var id = Guid.NewGuid();
+        Assert.True(await store.SaveMessageAsync(Message("peer", text: "first try", id: id)));
+        Assert.False(await store.SaveMessageAsync(Message("peer", MessageState.Sent, text: "second try", id: id)));
+
+        // A resent envelope reports false, so the receiver must not raise a second MessageReceived.
+        Assert.False(await store.SaveMessageAsync(Message("peer", MessageState.Sent, text: "second try", id: id)));
+
+        var conversation = await store.GetConversationAsync("peer");
+        var only = Assert.Single(conversation);
+        Assert.Equal("second try", only.Text);
+        Assert.Equal(MessageState.Sent, only.State);
+    }
+
+    [Fact]
+    public async Task State_updates_pending_outbox_and_delete()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+
+        var store = new EfMessageStore(factory);
+        var outgoing = Message("peer", MessageState.Pending);
+        var incoming = Message("peer", MessageState.Delivered, incoming: true);
+        var failed = Message("peer", MessageState.Failed);
+        await store.SaveMessageAsync(outgoing);
+        await store.SaveMessageAsync(incoming);
+        await store.SaveMessageAsync(failed);
+
+        var pending = await store.GetPendingAsync();
+        Assert.Equal([outgoing.Id, failed.Id], pending.Select(m => m.Id));
+
+        await store.UpdateMessageStateAsync(outgoing.Id, MessageState.Sent);
+        Assert.Equal([failed.Id], (await store.GetPendingAsync()).Select(m => m.Id));
+        Assert.Equal(MessageState.Sent,
+            (await store.GetConversationAsync("peer")).Single(m => m.Id == outgoing.Id).State);
+
+        await store.DeleteMessageAsync(incoming.Id);
+        Assert.DoesNotContain(incoming.Id, (await store.GetConversationAsync("peer")).Select(m => m.Id));
+        await store.DeleteMessageAsync(incoming.Id);
+        Assert.Equal(2, (await store.GetConversationAsync("peer")).Count);
+
+        var reopened = new EfMessageStore(factory);
+        Assert.Equal(MessageState.Sent, (await reopened.GetConversationAsync("peer")).Single(m => m.Id == outgoing.Id).State);
+    }
+
+    [Fact]
+    public async Task Settings_roundtrip_defaults_and_corrupt_file()
+    {
+        var store = new JsonSettingsStore(_directory);
+        Assert.Equal(new AppSettings().GroupName, (await store.LoadAsync()).GroupName);
+
+        var settings = new AppSettings
+        {
+            UserName = "Ada",
+            HubPort = 2500,
+            LanKey = "secret",
+            ManualPeers = ["10.0.0.9"]
+        };
+        await store.SaveAsync(settings);
+
+        var loaded = await store.LoadAsync();
+        Assert.Equal("Ada", loaded.UserName);
+        Assert.Equal(2500, loaded.HubPort);
+        Assert.Equal("secret", loaded.LanKey);
+        Assert.Equal(["10.0.0.9"], loaded.ManualPeers);
+
+        await File.WriteAllTextAsync(Path.Combine(_directory, "settings.json"), "{ not json");
+        Assert.Equal(new AppSettings().GroupName, (await store.LoadAsync()).GroupName);
+    }
+
+    private sealed class TestDbContextFactory(DbContextOptions<MessengerDbContext> options)
+        : IDbContextFactory<MessengerDbContext>
+    {
+        public MessengerDbContext CreateDbContext() => new(options);
+    }
+}

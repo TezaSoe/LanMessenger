@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Messenger.App.Views.AboutWindow"
+        Title="About LAN Messenger" Width="440" SizeToContent="Height"
+        CanResize="False" WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="24" Spacing="10">
+    <TextBlock Text="LAN Messenger" FontSize="22" FontWeight="Bold"/>
+    <TextBlock Text="A serverless messenger for your local network, inspired by IP Messenger."
+               TextWrapping="Wrap" Opacity="0.75"/>
+    <TextBlock Text="Messages travel directly between peers over SignalR; files are served from the sender's own HTTP endpoint. No central server, no cloud account."
+               TextWrapping="Wrap" Opacity="0.75"/>
+    <TextBlock Text="Version 2.0 · .NET 10 · Avalonia · MIT" Opacity="0.55" FontSize="12"/>
+    <Button Content="Close" HorizontalAlignment="Right" Click="OnCloseClick"/>
+  </StackPanel>
+</Window>

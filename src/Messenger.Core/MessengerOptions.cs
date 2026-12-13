@@ -1,0 +1,38 @@
+namespace Messenger.Core;
+
+public sealed class MessengerOptions
+{
+    public string UserName { get; set; } = Environment.UserName;
+    public string GroupName { get; set; } = "Messenger";
+    public int HubPort { get; set; } = 2426;
+    public int DiscoveryPort { get; set; } = 2425;
+    public string DataDirectory { get; set; } = DefaultDataDirectory();
+    public string DownloadDirectory { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Messenger");
+    public string? LanKey { get; set; }
+    public string AppVersion { get; set; } = "2.0.0";
+    public bool EnableBroadcast { get; set; } = true;
+    public bool ShowMessagePopups { get; set; } = true;
+    public bool MinimizeToTray { get; set; } = true;
+
+    /// <summary>Extra hosts probed by discovery (used for manual peers and tests).</summary>
+    public List<string> UnicastTargets { get; } = [];
+
+    public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(10);
+    public TimeSpan PeerTimeout { get; set; } = TimeSpan.FromSeconds(35);
+    public TimeSpan OfferLifetime { get; set; } = TimeSpan.FromMinutes(30);
+    public TimeSpan OutboxRetryInterval { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Clock behind heartbeats, peer expiry, offer expiry and outbox retries; tests supply a fake.</summary>
+    public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
+
+    public string LogDirectory => Path.Combine(DataDirectory, "logs");
+
+    public static string DefaultDataDirectory()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(root))
+            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
+        return Path.Combine(root, "LanMessenger");
+    }
+}
