@@ -33,6 +33,9 @@
         <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
           <TextBlock Text="LAN Messenger" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
           <TextBlock Text="{Binding StatusText}" Opacity="0.7" FontSize="12" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding UpdateNotice}" IsVisible="{Binding HasUpdateNotice}"
+                     FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
+                     ToolTip.Tip="See Help > About LAN Messenger for the release page"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
           <Button Content="Attach files…" Click="OnAttachFilesClick"/>

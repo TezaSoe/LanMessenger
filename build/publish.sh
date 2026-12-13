@@ -5,13 +5,15 @@
 #   build/publish.sh linux-x64       # just one
 #   VERSION=0.2.0 build/publish.sh   # override the version baked into the binaries
 #
+# Without VERSION the version in the repository's VERSION file is used.
+#
 # Artifacts land in artifacts/. macOS .app bundles are only produced on macOS
 # (icns and codesign need macOS tools); elsewhere the osx RIDs are zipped as-is.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/src/Messenger.App/Messenger.App.csproj"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-$(tr -d '[:space:]' < "$ROOT/VERSION")}"
 WORK="$ROOT/build/out"
 ARTIFACTS="$ROOT/artifacts"
 ICON_PNG="$ROOT/build/assets/messenger.png"

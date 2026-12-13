@@ -64,6 +64,8 @@
         </StackPanel>
         <CheckBox Content="Show a popup for incoming messages" IsChecked="{Binding ShowMessagePopups}"/>
         <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
+        <CheckBox Content="Check for updates automatically (at most once a day)"
+                  IsChecked="{Binding CheckForUpdates}"/>
 
         <Border IsVisible="{Binding HasStatus}" Classes="card">
           <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"/>

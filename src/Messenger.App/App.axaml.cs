@@ -67,7 +67,8 @@ public partial class App : Application
                 LanKey = settings.LanKey,
                 EnableBroadcast = settings.EnableBroadcast,
                 ShowMessagePopups = settings.ShowMessagePopups,
-                MinimizeToTray = settings.MinimizeToTray
+                MinimizeToTray = settings.MinimizeToTray,
+                AppVersion = AppInfo.Version
             };
             options.UnicastTargets.AddRange(settings.ManualPeers);
 
@@ -105,6 +106,9 @@ public partial class App : Application
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
+
+            // Fire-and-forget: a slow or offline GitHub must never hold up the window.
+            _ = CheckForUpdatesAtStartupAsync(store, settings, viewModel);
 
             // Quitting must finish before the Avalonia/NSApplication lifetime ends: an async void
             // Exit handler can be cut off mid-teardown by process exit, which leaves timers and
@@ -205,10 +209,37 @@ public partial class App : Application
         window.Show();
     }
 
-    public static string AppVersion()
+    public static string AppVersion() => AppInfo.Version;
+
+    /// <summary>
+    /// Checks GitHub at most once a day when the user allows it, and never waits for the answer
+    /// beyond the client's 5 s timeout. Failures are silent: the About window can retry on demand.
+    /// </summary>
+    private static async Task CheckForUpdatesAtStartupAsync(ISettingsStore store, AppSettings settings,
+        MainViewModel viewModel)
     {
-        var version = typeof(App).Assembly.GetName().Version;
-        return version is null ? "unknown" : $"{version.Major}.{version.Minor}.{version.Build}";
+        try
+        {
+            if (!settings.CheckForUpdates)
+                return;
+            var now = DateTimeOffset.UtcNow;
+            if (settings.LastUpdateCheckUtc is { } last && now - last < TimeSpan.FromDays(1))
+                return;
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var result = await new Core.Updates.UpdateChecker(http, AppInfo.RepositoryUrl)
+                .CheckAsync(AppInfo.Version).ConfigureAwait(false);
+
+            settings.LastUpdateCheckUtc = now;
+            await store.SaveAsync(settings).ConfigureAwait(false);
+
+            if (result.HasUpdate && result.LatestVersion is { } latest)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => viewModel.ReportUpdateAvailable(latest));
+        }
+        catch (Exception)
+        {
+            // An update check is a courtesy; it must never break startup.
+        }
     }
 
     /// <summary>Asks the user what to do about the instance that is already running.</summary>

@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         (Avalonia.Application.Current as App)?.ExitApplication();
 
     private void OnAboutClick(object? sender, RoutedEventArgs e) =>
-        _ = WithDialogAsync(async () => await new AboutWindow().ShowDialog(this));
+        _ = WithDialogAsync(async () => await new AboutWindow(_viewModel?.Settings).ShowDialog(this));
 
     /// <summary>Asks the user how to resolve a name that already exists on disk.</summary>
     public async Task<Messenger.Core.Transfers.NameConflictDecision> AskNameConflictAsync(

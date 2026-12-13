@@ -21,6 +21,7 @@ public partial class SettingsViewModel : ObservableObject
         _enableBroadcast = settings.EnableBroadcast;
         _showMessagePopups = settings.ShowMessagePopups;
         _minimizeToTray = settings.MinimizeToTray;
+        _checkForUpdates = settings.CheckForUpdates;
         _manualPeers = string.Join(Environment.NewLine, settings.ManualPeers);
     }
 
@@ -36,6 +37,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableBroadcast;
     [ObservableProperty] private bool _showMessagePopups;
     [ObservableProperty] private bool _minimizeToTray;
+    [ObservableProperty] private bool _checkForUpdates;
     [ObservableProperty] private string _manualPeers;
 
     [ObservableProperty]
@@ -67,6 +69,7 @@ public partial class SettingsViewModel : ObservableObject
         updated.EnableBroadcast = EnableBroadcast;
         updated.ShowMessagePopups = ShowMessagePopups;
         updated.MinimizeToTray = MinimizeToTray;
+        updated.CheckForUpdates = CheckForUpdates;
         updated.ManualPeers = ManualPeers
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Distinct()

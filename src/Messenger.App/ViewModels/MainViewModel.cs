@@ -84,6 +84,12 @@ public partial class MainViewModel : ObservableObject
     private string _statusText = "Starting…";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateNotice))]
+    private string _updateNotice = "";
+
+    public bool HasUpdateNotice => !string.IsNullOrWhiteSpace(UpdateNotice);
+
+    [ObservableProperty]
     private bool _hasTransfers;
 
     [ObservableProperty]
@@ -462,9 +468,13 @@ public partial class MainViewModel : ObservableObject
     {
         var count = Peers.Count;
         StatusText = count == 0
-            ? $"Searching the LAN… · You are {SelfName} on {SelfDetail}"
-            : $"{count} peer{(count == 1 ? "" : "s")} online · You are {SelfName} on {SelfDetail}";
+            ? $"Searching the LAN… · You are {SelfName} on {SelfDetail} · {Version}"
+            : $"{count} peer{(count == 1 ? "" : "s")} online · You are {SelfName} on {SelfDetail} · {Version}";
     }
+
+    /// <summary>Tells the user (once per check) that a newer release exists; the app never self-updates.</summary>
+    public void ReportUpdateAvailable(string latestVersion) =>
+        UpdateNotice = $"Update available: {latestVersion}";
 
     private static void OnUi(Action action)
     {

@@ -9,7 +9,7 @@ public sealed class MessengerOptions
     public string DataDirectory { get; set; } = DefaultDataDirectory();
     public string DownloadDirectory { get; set; } = DefaultDownloadDirectory();
     public string? LanKey { get; set; }
-    public string AppVersion { get; set; } = "2.0.0";
+    public string AppVersion { get; set; } = "0.0.0";
     public bool EnableBroadcast { get; set; } = true;
     public bool ShowMessagePopups { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;

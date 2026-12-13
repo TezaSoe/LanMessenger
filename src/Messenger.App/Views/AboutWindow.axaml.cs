@@ -1,11 +1,18 @@
 using Avalonia.Controls;
-using Avalonia.Interactivity;
+using Messenger.App.ViewModels;
+using Messenger.Core;
 
 namespace Messenger.App.Views;
 
 public partial class AboutWindow : Window
 {
-    public AboutWindow() => InitializeComponent();
+    public AboutWindow() : this(null)
+    {
+    }
 
-    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+    public AboutWindow(AppSettings? settings)
+    {
+        InitializeComponent();
+        DataContext = new AboutViewModel(settings);
+    }
 }

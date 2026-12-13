@@ -3,4 +3,35 @@
     <!-- Every SDK-style project commits packages.lock.json; CI restores in locked mode. -->
     <RestorePackagesWithLockFile Condition="'$(MSBuildProjectName)' != 'Messenger'">true</RestorePackagesWithLockFile>
   </PropertyGroup>
+
+  <!--
+    VERSION at the repository root is the single source of truth for the app version. A command
+    line -p:Version=... (used by the publish scripts and tag builds) still wins.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Messenger.App'">
+    <AppVersion Condition="'$(Version)' != ''">$(Version)</AppVersion>
+    <AppVersion Condition="'$(AppVersion)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</AppVersion>
+    <Version>$(AppVersion)</Version>
+    <AssemblyVersion>$(AppVersion).0</AssemblyVersion>
+    <FileVersion>$(AppVersion).0</FileVersion>
+    <InformationalVersion>$(AppVersion)</InformationalVersion>
+  </PropertyGroup>
+
+  <!-- Stamps the commit and build date into the assembly for Help > About. -->
+  <Target Name="AppendGitBuildInfo" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(MSBuildProjectName)' == 'Messenger.App'">
+    <Exec Command="git rev-parse --short HEAD"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low"
+          ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="GitCommitShort"/>
+    </Exec>
+    <PropertyGroup>
+      <GitCommitShort Condition="'$(GitCommitShort)' == ''">unknown</GitCommitShort>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="Commit" Value="$(GitCommitShort.Trim())"/>
+      <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::UtcNow.ToString('yyyy-MM-dd'))"/>
+    </ItemGroup>
+  </Target>
 </Project>

@@ -89,17 +89,16 @@ the old solution layout.
 
 ## Roadmap (not now)
 
-- Shipped: transfers appear as items in the per-peer conversation timeline (persisted in SQLite,
-  `Transfers` table), with image thumbnails and a To: recipient line. Message editing later needs
-  only an `EditedUtc` column — the message model already carries a `State`.
-- Edit sent messages — sender can edit own messages; peers (including offline peers via the outbox) receive the
-  edit and show an 'edited' label.
-- Screen share — share a screen or a window with one peer.
-- Audio call — 1:1 voice call over the LAN.
-- Video call — 1:1 video call (camera), later small group calls.
-- Whiteboard — shared real-time drawing board in a conversation.
+1. Edit sent messages — sender can edit own messages; peers (including offline peers via the outbox)
+   receive the edit and show an 'edited' label.
+2. Screen share — share a screen or a window with one peer.
+3. Audio call — 1:1 voice call over the LAN.
+4. Video call — 1:1 video call (camera), later small group calls.
+5. Whiteboard — shared real-time drawing board in a conversation.
 
 Notes for later: use the existing SignalR hub only for signaling (offer/answer/ICE, call invite/accept/reject/end)
 and WebRTC (e.g. SIPSorcery) for media peer-to-peer on the LAN; whiteboard strokes can go over SignalR.
 Each needs per-OS permissions (camera, microphone, macOS Screen Recording) and must respect the LAN key.
 Keep the hub protocol versioned and the message/conversation model open for new item types (edits, call log, board).
+
+The same list, with the reasoning, is in `docs/roadmap.md`.

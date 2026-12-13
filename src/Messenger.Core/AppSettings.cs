@@ -14,6 +14,8 @@ public sealed class AppSettings
     public bool EnableBroadcast { get; set; } = true;
     public bool ShowMessagePopups { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
+    public bool CheckForUpdates { get; set; } = true;
+    public DateTimeOffset? LastUpdateCheckUtc { get; set; }
     public List<string> ManualPeers { get; set; } = [];
 
     public AppSettings Clone() => new()
@@ -28,6 +30,8 @@ public sealed class AppSettings
         EnableBroadcast = EnableBroadcast,
         ShowMessagePopups = ShowMessagePopups,
         MinimizeToTray = MinimizeToTray,
+        CheckForUpdates = CheckForUpdates,
+        LastUpdateCheckUtc = LastUpdateCheckUtc,
         ManualPeers = [.. ManualPeers]
     };
 }

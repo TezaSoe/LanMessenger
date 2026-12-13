@@ -12,7 +12,7 @@
     <Product>LAN Messenger</Product>
     <Description>LAN Messenger</Description>
     <Company>LAN Messenger</Company>
-    <Copyright>Copyright (c) LAN Messenger contributors</Copyright>
+    <Copyright>Copyright (c) 2022-2026 Tay Zar Soe</Copyright>
     <Version>0.1.0</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
