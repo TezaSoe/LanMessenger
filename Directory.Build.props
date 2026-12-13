@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Every SDK-style project commits packages.lock.json; CI restores in locked mode. -->
+    <RestorePackagesWithLockFile Condition="'$(MSBuildProjectName)' != 'Messenger'">true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>
