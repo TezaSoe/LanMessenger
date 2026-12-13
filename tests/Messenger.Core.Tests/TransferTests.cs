@@ -16,8 +16,8 @@ public class TransferTests
         return Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
     }
 
-    private static string Destination(string root, string sender, string title, string relative) =>
-        Path.Combine(root, FileTransferService.SanitizeSegment(sender), FileTransferService.SanitizeSegment(title),
+    private static string Destination(string root, string sender, string relative) =>
+        Path.Combine(root, FileTransferService.SanitizeSegment(sender),
             Path.Combine(relative.Split('/').Select(FileTransferService.SanitizeSegment).ToArray()));
 
     private static async Task<(TestCluster Cluster, Hosting.MessengerNode A, Hosting.MessengerNode B)> PairAsync()
@@ -58,7 +58,7 @@ public class TransferTests
         var done = await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(offer.TotalBytes, done.BytesTransferred);
 
-        var destination = Destination(b.Options.DownloadDirectory, "Alice", offer.Title, "notes.txt");
+        var destination = Destination(b.Options.DownloadDirectory, "Alice", "notes.txt");
         Assert.True(File.Exists(destination));
         Assert.Equal(hash, Convert.ToHexString(await SHA256.HashDataAsync(File.OpenRead(destination))).ToLowerInvariant());
         Assert.False(File.Exists(destination + ".part"));
@@ -90,7 +90,7 @@ public class TransferTests
         await b.Transfers.AcceptAsync(offer.TransferId);
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
-        var root = Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title);
+        var root = Path.Combine(b.Options.DownloadDirectory, "Alice");
         Assert.True(File.Exists(Path.Combine(root, "photos", "one.jpg")));
         Assert.True(File.Exists(Path.Combine(root, "photos", "nested", "two.jpg")));
     }
@@ -109,7 +109,7 @@ public class TransferTests
         await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
         var offer = await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        var destination = Destination(b.Options.DownloadDirectory, "Alice", offer.Title, "big.bin");
+        var destination = Destination(b.Options.DownloadDirectory, "Alice", "big.bin");
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var all = await File.ReadAllBytesAsync(source);
         await File.WriteAllBytesAsync(destination + ".part", all[..(512 * 1024)]);
@@ -216,9 +216,292 @@ public class TransferTests
         await b.Transfers.AcceptAsync(offer.TransferId);
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(90));
 
-        var destination = Destination(b.Options.DownloadDirectory, "Alice", offer.Title, "fifty.bin");
+        var destination = Destination(b.Options.DownloadDirectory, "Alice", "fifty.bin");
         await using var stream = File.OpenRead(destination);
         var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
         Assert.Equal(hash, actual);
+    }
+
+    private static async Task<FileOfferDto> OfferAsync(Hosting.MessengerNode a, Hosting.MessengerNode b, params string[] paths)
+    {
+        var offerTcs = new TaskCompletionSource<FileOfferDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EventHandler<FileOfferDto> handler = (_, offer) => offerTcs.TrySetResult(offer);
+        b.Transfers.OfferReceived += handler;
+        try
+        {
+            await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, paths);
+            return await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            b.Transfers.OfferReceived -= handler;
+        }
+    }
+
+    private static async Task<TransferProgress> FinishAsync(Hosting.MessengerNode b, Guid transferId)
+    {
+        var reports = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
+        EventHandler<TransferProgress> handler = (_, p) =>
+        {
+            if (p.TransferId == transferId)
+                reports.Enqueue(p);
+        };
+        b.Transfers.ProgressChanged += handler;
+        try
+        {
+            Assert.True(await b.Transfers.AcceptAsync(transferId));
+            Assert.True(await TestCluster.WaitUntilAsync(() =>
+                reports.Any(r => r.State == "skipped"
+                    || (r.State == "failed" && r.Error is not null)
+                    || (r.State == "completed" && r.LocalPath is not null && Directory.Exists(r.LocalPath))), 20000));
+            return reports.Last();
+        }
+        finally
+        {
+            b.Transfers.ProgressChanged -= handler;
+        }
+    }
+
+    [Fact]
+    public async Task Received_file_is_saved_directly_in_the_sender_folder()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "Screenshot 2026-12-13 at 10.00.00.png");
+        await CreateFileAsync(source, 2048);
+        var offer = await OfferAsync(a, b, source);
+
+        var done = await FinishAsync(b, offer.TransferId);
+        var expected = Destination(b.Options.DownloadDirectory, "Alice", Path.GetFileName(source));
+
+        Assert.Equal("completed", done.State);
+        Assert.True(File.Exists(expected));
+        Assert.False(Directory.Exists(expected), "a single file must not be wrapped in a folder named like itself");
+        Assert.False(Directory.Exists(Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title)));
+    }
+
+    [Fact]
+    public async Task Multiple_files_are_saved_directly_in_the_sender_folder()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var one = Path.Combine(cluster.Root, "src", "one.txt");
+        var two = Path.Combine(cluster.Root, "src", "two.txt");
+        await CreateFileAsync(one, 512);
+        await CreateFileAsync(two, 512);
+        var offer = await OfferAsync(a, b, one, two);
+
+        var done = await FinishAsync(b, offer.TransferId);
+        var folder = Destination(b.Options.DownloadDirectory, "Alice", ".");
+
+        Assert.Equal("completed", done.State);
+        Assert.True(File.Exists(Path.Combine(folder, "one.txt")));
+        Assert.True(File.Exists(Path.Combine(folder, "two.txt")));
+        Assert.False(Directory.Exists(Path.Combine(folder, $"Files from Alice")));
+    }
+
+    [Fact]
+    public async Task Sent_folder_keeps_its_name_with_its_own_structure()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var folder = Path.Combine(cluster.Root, "src", "Holiday");
+        await CreateFileAsync(Path.Combine(folder, "a.jpg"), 256);
+        await CreateFileAsync(Path.Combine(folder, "nested", "b.jpg"), 256);
+        var offer = await OfferAsync(a, b, folder);
+
+        await FinishAsync(b, offer.TransferId);
+        var senderRoot = Destination(b.Options.DownloadDirectory, "Alice", ".");
+
+        Assert.True(File.Exists(Path.Combine(senderRoot, "Holiday", "a.jpg")));
+        Assert.True(File.Exists(Path.Combine(senderRoot, "Holiday", "nested", "b.jpg")));
+        Assert.False(Directory.Exists(Path.Combine(senderRoot, "Holiday", "Holiday")), "no second wrapper folder");
+    }
+
+    [Fact]
+    public async Task Name_conflict_defaults_to_keeping_both_without_a_resolver()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "notes.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var existing = Destination(b.Options.DownloadDirectory, "Alice", "notes.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        await File.WriteAllTextAsync(existing, "keep me");
+
+        await FinishAsync(b, offer.TransferId);
+
+        Assert.Equal("keep me", await File.ReadAllTextAsync(existing));
+        var copy = Destination(b.Options.DownloadDirectory, "Alice", "notes (1).txt");
+        Assert.True(File.Exists(copy));
+        Assert.Equal(new FileInfo(source).Length, new FileInfo(copy).Length);
+    }
+
+    [Fact]
+    public async Task Name_conflict_replace_overwrites_only_when_asked()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "report.bin");
+        var hash = await CreateFileAsync(source, 4096);
+        var offer = await OfferAsync(a, b, source);
+
+        var existing = Destination(b.Options.DownloadDirectory, "Alice", "report.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        await File.WriteAllTextAsync(existing, "old");
+
+        var asked = new List<NameConflictRequest>();
+        b.Transfers.ConflictResolver = (request, _) =>
+        {
+            lock (asked) asked.Add(request);
+            return Task.FromResult(new NameConflictDecision(NameConflictAction.Replace));
+        };
+
+        await FinishAsync(b, offer.TransferId);
+
+        Assert.Single(asked);
+        Assert.Equal("report.bin", asked[0].Name);
+        Assert.False(asked[0].IsFolder);
+        var actual = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(existing))).ToLowerInvariant();
+        Assert.Equal(hash, actual);
+        Assert.False(File.Exists(existing + " (1).bin"));
+    }
+
+    [Fact]
+    public async Task Name_conflict_skip_leaves_the_existing_file_alone()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "skip.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var existing = Destination(b.Options.DownloadDirectory, "Alice", "skip.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(existing)!);
+        await File.WriteAllTextAsync(existing, "untouched");
+
+        b.Transfers.ConflictResolver = (_, _) => Task.FromResult(new NameConflictDecision(NameConflictAction.Skip));
+
+        var done = await FinishAsync(b, offer.TransferId);
+
+        Assert.Equal("skipped", done.State);
+        Assert.Equal("untouched", await File.ReadAllTextAsync(existing));
+        Assert.False(File.Exists(Destination(b.Options.DownloadDirectory, "Alice", "skip (1).txt")));
+    }
+
+    [Fact]
+    public async Task Apply_to_all_asks_once_for_a_multi_file_transfer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var one = Path.Combine(cluster.Root, "src", "alpha.txt");
+        var two = Path.Combine(cluster.Root, "src", "beta.txt");
+        await CreateFileAsync(one, 512);
+        await CreateFileAsync(two, 512);
+        var offer = await OfferAsync(a, b, one, two);
+
+        var senderRoot = Destination(b.Options.DownloadDirectory, "Alice", ".");
+        Directory.CreateDirectory(senderRoot);
+        await File.WriteAllTextAsync(Path.Combine(senderRoot, "alpha.txt"), "old alpha");
+        await File.WriteAllTextAsync(Path.Combine(senderRoot, "beta.txt"), "old beta");
+
+        var asked = 0;
+        b.Transfers.ConflictResolver = (_, _) =>
+        {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult(new NameConflictDecision(NameConflictAction.KeepBoth, ApplyToAll: true));
+        };
+
+        await FinishAsync(b, offer.TransferId);
+
+        Assert.Equal(1, asked);
+        Assert.Equal("old alpha", await File.ReadAllTextAsync(Path.Combine(senderRoot, "alpha.txt")));
+        Assert.Equal("old beta", await File.ReadAllTextAsync(Path.Combine(senderRoot, "beta.txt")));
+        Assert.True(File.Exists(Path.Combine(senderRoot, "alpha (1).txt")));
+        Assert.True(File.Exists(Path.Combine(senderRoot, "beta (1).txt")));
+    }
+
+    [Fact]
+    public async Task Folder_conflict_is_asked_once_and_keeps_both_trees()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var folder = Path.Combine(cluster.Root, "src", "Photos");
+        await CreateFileAsync(Path.Combine(folder, "one.jpg"), 256);
+        await CreateFileAsync(Path.Combine(folder, "sub", "two.jpg"), 256);
+        var offer = await OfferAsync(a, b, folder);
+
+        var senderRoot = Destination(b.Options.DownloadDirectory, "Alice", ".");
+        Directory.CreateDirectory(Path.Combine(senderRoot, "Photos"));
+        await File.WriteAllTextAsync(Path.Combine(senderRoot, "Photos", "old.txt"), "old");
+
+        var asked = new List<NameConflictRequest>();
+        b.Transfers.ConflictResolver = (request, _) =>
+        {
+            lock (asked) asked.Add(request);
+            return Task.FromResult(new NameConflictDecision(NameConflictAction.KeepBoth));
+        };
+
+        await FinishAsync(b, offer.TransferId);
+
+        Assert.Single(asked);
+        Assert.True(asked[0].IsFolder);
+        Assert.Equal("Photos", asked[0].Name);
+        Assert.Equal("old", await File.ReadAllTextAsync(Path.Combine(senderRoot, "Photos", "old.txt")));
+        Assert.True(File.Exists(Path.Combine(senderRoot, "Photos (1)", "one.jpg")));
+        Assert.True(File.Exists(Path.Combine(senderRoot, "Photos (1)", "sub", "two.jpg")));
+    }
+
+    [Fact]
+    public async Task Sender_is_told_when_the_receiver_downloads_and_finishes()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "status.bin");
+        await CreateFileAsync(source, 8 * 1024 * 1024);
+
+        var senderReports = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
+        a.Transfers.ProgressChanged += (_, p) => senderReports.Enqueue(p);
+
+        var offer = await OfferAsync(a, b, source);
+        await FinishAsync(b, offer.TransferId);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            senderReports.Any(r => r.TransferId == offer.TransferId && r.State == "completed"), 20000));
+
+        var states = senderReports.Where(r => r.TransferId == offer.TransferId).Select(r => r.State).ToList();
+        Assert.Contains("accepted", states);
+        Assert.Contains("downloading", states);
+
+        var completed = senderReports.Last(r => r.TransferId == offer.TransferId && r.State == "completed");
+        Assert.Equal(offer.TotalBytes, completed.BytesTransferred);
+        Assert.Equal("Bob", completed.PeerName);
+    }
+
+    [Fact]
+    public async Task Receiver_reports_the_saved_path_on_completion()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "saved.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var done = await FinishAsync(b, offer.TransferId);
+        var senderFolder = Destination(b.Options.DownloadDirectory, "Alice", ".");
+
+        Assert.Equal(Path.GetFullPath(senderFolder), done.LocalPath);
     }
 }

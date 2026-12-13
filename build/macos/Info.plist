@@ -7,7 +7,7 @@
     <key>CFBundleIdentifier</key>
     <string>org.lanmessenger.Messenger</string>
     <key>CFBundleName</key>
-    <string>Messenger</string>
+    <string>LAN Messenger</string>
     <key>CFBundleDisplayName</key>
     <string>LAN Messenger</string>
     <key>CFBundleIconFile</key>

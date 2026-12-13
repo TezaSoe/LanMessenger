@@ -119,7 +119,7 @@ public class TimeDependentTests
         clock.Advance(a.Options.OfferLifetime + TimeSpan.FromMinutes(1));
 
         Assert.False(await b.Transfers.AcceptAsync(offer.TransferId));
-        Assert.False(Directory.Exists(Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title)));
+        Assert.False(File.Exists(Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title)));
     }
 
     [Fact]

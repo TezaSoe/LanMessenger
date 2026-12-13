@@ -5,6 +5,7 @@ using Messenger.Core.Hubs;
 using Messenger.Core.Models;
 using Messenger.Core.Networking;
 using Messenger.Core.Peers;
+using Messenger.Core.Security;
 using Messenger.Core.Storage;
 
 namespace Messenger.Core.Messaging;
@@ -22,6 +23,7 @@ public sealed class MessageService : IAsyncDisposable
     private readonly PeerRegistry _peers;
     private readonly NodeEvents _events;
     private readonly ILogger<MessageService> _logger;
+    private readonly LanKeyAuthenticator _auth;
     private readonly ConcurrentDictionary<Guid, int> _attempts = new();
     private readonly ConcurrentDictionary<Guid, byte> _inFlight = new();
     private readonly SemaphoreSlim _retryGate = new(1, 1);
@@ -30,7 +32,7 @@ public sealed class MessageService : IAsyncDisposable
     private Task? _retryLoop;
 
     public MessageService(NodeIdentity identity, MessengerOptions options, IMessageStore store, HubConnectionPool connections,
-        PeerRegistry peers, NodeEvents events, ILogger<MessageService> logger)
+        PeerRegistry peers, NodeEvents events, LanKeyAuthenticator auth, ILogger<MessageService> logger)
     {
         _identity = identity;
         _options = options;
@@ -38,6 +40,7 @@ public sealed class MessageService : IAsyncDisposable
         _connections = connections;
         _peers = peers;
         _events = events;
+        _auth = auth;
         _logger = logger;
 
         _events.MessageReceived += OnRemoteMessage;
@@ -173,11 +176,13 @@ public sealed class MessageService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogInformation(ex, "Delivery of {MessageId} to {Peer} deferred", message.Id, peer.NodeId);
+            var rejection = DescribeRejection(peer, ex);
+            _logger.LogInformation(ex, "Delivery of {MessageId} to {Peer} deferred{Reason}", message.Id, peer.NodeId,
+                rejection is null ? "" : $": {rejection}");
             var attempts = _attempts.AddOrUpdate(message.Id, 1, (_, value) => value + 1);
             var state = attempts >= 5 ? MessageState.Failed : message.State;
             if (state != message.State)
-                await SetStateAsync(message, state, ct).ConfigureAwait(false);
+                await SetStateAsync(message, state, ct, rejection).ConfigureAwait(false);
         }
         finally
         {
@@ -185,15 +190,50 @@ public sealed class MessageService : IAsyncDisposable
         }
     }
 
-    private async Task SetStateAsync(ChatMessage message, MessageState state, CancellationToken ct)
+    private async Task SetStateAsync(ChatMessage message, MessageState state, CancellationToken ct, string? reason = null)
     {
         await _store.UpdateMessageStateAsync(message.Id, state, ct).ConfigureAwait(false);
         MessageStateChanged?.Invoke(this, new MessageStateChanged
         {
             MessageId = message.Id,
             PeerNodeId = message.PeerNodeId,
-            State = state
+            State = state,
+            Reason = reason
         });
+    }
+
+    /// <summary>
+    /// A peer whose signed connection the hub keeps closing because our clocks disagree. Only a
+    /// connection the hub closed right after the handshake counts as a rejection: a timeout or a
+    /// refused socket just means the peer is offline, which the Pending state already says.
+    /// </summary>
+    private string? DescribeRejection(PeerInfo peer, Exception error)
+    {
+        if (!_auth.Enabled || error is not PeerConnectionClosedException)
+            return null;
+
+        var skew = Math.Abs(peer.ClockSkewSeconds);
+        return skew > LanKeyAuthenticator.ClockSkewToleranceSeconds
+            ? $"Peer rejected: clocks differ by {DescribeSkew(skew)}"
+            : null;
+    }
+
+    private static string DescribeSkew(long seconds)
+    {
+        if (seconds >= 86400)
+        {
+            var days = (seconds + 43200) / 86400;
+            return days == 1 ? "1 day" : $"{days} days";
+        }
+
+        if (seconds >= 3600)
+        {
+            var hours = seconds / 3600;
+            return hours == 1 ? "1 hour" : $"{hours} hours";
+        }
+
+        var minutes = Math.Max(1, seconds / 60);
+        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
     }
 
     private async void OnRemoteMessage(object? sender, MessageEnvelope envelope)

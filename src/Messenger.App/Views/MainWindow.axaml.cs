@@ -42,6 +42,16 @@ public partial class MainWindow : Window
     private void OnAboutClick(object? sender, RoutedEventArgs e) =>
         new AboutWindow().ShowDialog(this);
 
+    /// <summary>Asks the user how to resolve a name that already exists on disk.</summary>
+    public async Task<Messenger.Core.Transfers.NameConflictDecision> AskNameConflictAsync(
+        Messenger.Core.Transfers.NameConflictRequest request)
+    {
+        var dialog = new NameConflictWindow(request);
+        var decision = await dialog.ShowDialog<Messenger.Core.Transfers.NameConflictDecision?>(this);
+        return decision ?? new Messenger.Core.Transfers.NameConflictDecision(
+            Messenger.Core.Transfers.NameConflictAction.Skip);
+    }
+
     private void OnThemeSystem(object? sender, RoutedEventArgs e) => App.ApplyTheme("System");
     private void OnThemeLight(object? sender, RoutedEventArgs e) => App.ApplyTheme("Light");
     private void OnThemeDark(object? sender, RoutedEventArgs e) => App.ApplyTheme("Dark");
@@ -103,7 +113,7 @@ public partial class MainWindow : Window
         }
     }
 
-    public void ShowStartupError(Exception exception)
+    public void ShowStartupError(Exception exception, int? port = null)
     {
         Title = "LAN Messenger — start failed";
         Content = new ScrollViewer
@@ -111,7 +121,7 @@ public partial class MainWindow : Window
             Padding = new Avalonia.Thickness(20),
             Content = new TextBlock
             {
-                Text = "The messenger could not start.\n\n" + exception.Message +
+                Text = Messenger.Core.Instance.StartupError.Describe(exception, port) +
                        "\n\nCheck the log in the app data folder (logs/messenger-*.log).",
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap
             }

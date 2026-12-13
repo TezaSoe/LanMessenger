@@ -60,6 +60,35 @@ public class HubConnectionPoolTests
         }
     }
 
+    /// <summary>
+    /// A hub that answers the handshake and then aborts the connection at once, which is what this
+    /// messenger's hub does when it rejects a peer (for example on clock skew). StartAsync succeeds,
+    /// so a pool that trusts it hands out a dead connection.
+    /// </summary>
+    private sealed class ClosesAfterHandshakeConnection : IPeerConnection
+    {
+        public HubConnectionState State { get; private set; } = HubConnectionState.Disconnected;
+        public bool Disposed { get; private set; }
+
+        public Task StartAsync(CancellationToken ct = default)
+        {
+            State = HubConnectionState.Connected;     // negotiate 200, /hub 101 ...
+            State = HubConnectionState.Disconnected;  // ... then the server closes it
+            return Task.CompletedTask;
+        }
+
+        public Task InvokeAsync(string method, object?[] args, CancellationToken ct = default) =>
+            throw new InvalidOperationException(
+                "The 'InvokeCoreAsync' method cannot be called if the connection is not active");
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            State = HubConnectionState.Disconnected;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private static PeerInfo Peer() => new()
     {
         NodeId = "peer-1",
@@ -130,6 +159,56 @@ public class HubConnectionPoolTests
 
         Assert.Same(first, second);
         Assert.Equal(1, built);
+
+        await pool.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task GetAsync_does_not_return_a_connection_closed_right_after_the_handshake()
+    {
+        var pool = NewPool(Guid.NewGuid().ToString("N"));
+        var rejected = new ClosesAfterHandshakeConnection();
+        var live = new FakeConnection(HubConnectionState.Disconnected);
+        var built = 0;
+        pool.ConnectFactory = _ => ++built == 1 ? rejected : live;
+
+        var connection = await pool.GetAsync(Peer());
+
+        Assert.Same(live, connection);
+        Assert.Equal(HubConnectionState.Connected, connection.State);
+        Assert.True(rejected.Disposed, "the connection the peer closed must be disposed, not reused");
+        Assert.Equal(2, built);
+
+        // The pooled connection is the live one, so the next send does not hit a dead connection.
+        var again = await pool.GetAsync(Peer());
+        Assert.Same(live, again);
+        await again.InvokeAsync("DeliverMessage", [new object()]);
+
+        await pool.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task GetAsync_gives_up_when_every_connection_is_closed_right_after_the_handshake()
+    {
+        var pool = NewPool(Guid.NewGuid().ToString("N"));
+        var built = new List<ClosesAfterHandshakeConnection>();
+        pool.ConnectFactory = _ =>
+        {
+            var connection = new ClosesAfterHandshakeConnection();
+            built.Add(connection);
+            return connection;
+        };
+
+        var error = await Record.ExceptionAsync(() => pool.GetAsync(Peer()));
+
+        Assert.IsType<PeerConnectionClosedException>(error);
+        Assert.Contains("right after the handshake", error.Message);
+        Assert.Equal(2, built.Count);
+        Assert.All(built, connection => Assert.True(connection.Disposed, "every dead connection must be disposed"));
+
+        // Nothing dead is left in the pool: the next call dials again instead of reusing one.
+        await Assert.ThrowsAsync<PeerConnectionClosedException>(() => pool.GetAsync(Peer()));
+        Assert.Equal(4, built.Count);
 
         await pool.DisposeAsync();
     }

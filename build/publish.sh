@@ -70,7 +70,7 @@ package_macos() {
     local rid=$1 out="$WORK/$rid"
     local stage app
     stage="$(mktemp -d)"
-    app="$stage/Messenger.app"
+    app="$stage/LAN Messenger.app"
 
     if [ "$(uname -s)" != "Darwin" ]; then
         echo "  ! not on macOS: zipping $rid without a .app bundle" >&2

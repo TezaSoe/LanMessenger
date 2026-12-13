@@ -71,11 +71,11 @@ What each package contains:
 | --- | --- | --- |
 | `win-x64`, `win-arm64` | `Messenger-<version>-<rid>.zip` | `Messenger.exe`, no runtime install needed |
 | `linux-x64` | `Messenger-<version>-linux-x64.tar.gz` | `Messenger` binary, `Messenger.desktop`, `messenger.png` |
-| `osx-x64`, `osx-arm64` | `Messenger-<version>-<rid>.zip` | `Messenger.app` with `Info.plist` and an `.icns` icon |
+| `osx-x64`, `osx-arm64` | `Messenger-<version>-<rid>.zip` | `LAN Messenger.app` with `Info.plist` and an `.icns` icon |
 
 macOS bundles are built only on macOS (`sips`, `iconutil`, `codesign`); elsewhere those RIDs are
 zipped as plain publish output. The bundle is ad-hoc signed, so on first launch use
-right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Messenger.app`.
+right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/LAN Messenger.app"`.
 
 ## CI
 

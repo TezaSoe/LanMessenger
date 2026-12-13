@@ -1,0 +1,38 @@
+using System.Net.Sockets;
+
+namespace Messenger.Core.Instance;
+
+/// <summary>
+/// Turns a failed start into a message a user can act on: which port is taken and where to change it.
+/// </summary>
+public static class StartupError
+{
+    public const string PortSettingHint = "Settings \u2192 Message port";
+
+    public static string Describe(Exception exception, int? port)
+    {
+        if (IsAddressInUse(exception))
+        {
+            var number = port is null ? "the hub port" : $"port {port}";
+            return $"Another program is already using {number}.\n\n" +
+                   $"Close that program, or choose a different port in {PortSettingHint} and start LAN Messenger again.";
+        }
+
+        return "The messenger could not start.\n\n" + exception.Message +
+               "\n\nIf this keeps happening, check that no other program uses the message port in Settings.";
+    }
+
+    public static bool IsAddressInUse(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException socket && socket.SocketErrorCode == SocketError.AddressAlreadyInUse)
+                return true;
+            var message = current.Message;
+            if (message.Contains("address already in use", StringComparison.OrdinalIgnoreCase) ||
+                message.Contains("Only one usage of each socket address", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+}

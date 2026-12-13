@@ -46,8 +46,15 @@ public sealed class FileTransferService : IAsyncDisposable
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<Guid, OutgoingTransfer> _outgoing = new();
     private readonly ConcurrentDictionary<Guid, IncomingTransfer> _incoming = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _expiryLoop;
+
+    /// <summary>
+    /// Asked when a received file or folder name already exists. Without a resolver the
+    /// transfer keeps both copies rather than overwriting anything.
+    /// </summary>
+    public Func<NameConflictRequest, CancellationToken, Task<NameConflictDecision>>? ConflictResolver { get; set; }
 
     public FileTransferService(MessengerOptions options, NodeIdentity identity, PeerRegistry peers,
         HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger)
@@ -66,6 +73,7 @@ public sealed class FileTransferService : IAsyncDisposable
 
         _events.FileOfferReceived += OnOfferReceived;
         _events.FileOfferAnswered += OnOfferAnswered;
+        _events.TransferStatusReceived += OnTransferStatus;
     }
 
     public event EventHandler<TransferProgress>? ProgressChanged;
@@ -242,16 +250,23 @@ public sealed class FileTransferService : IAsyncDisposable
             return;
         }
 
-        var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName), SanitizeSegment(offer.Title));
+        var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName));
         Directory.CreateDirectory(destination);
         long totalReceived = 0;
 
         try
         {
-            foreach (var entry in offer.Files)
+            var plan = await PlanLayoutAsync(offer, destination, incoming.Cancellation.Token).ConfigureAwait(false);
+            if (plan.Count == 0)
+            {
+                Report(offer, offer.Title, 0, "skipped");
+                return;
+            }
+
+            foreach (var (entry, relative) in plan)
             {
                 incoming.Cancellation.Token.ThrowIfCancellationRequested();
-                var target = SafeCombine(destination, entry.RelativePath);
+                var target = SafeCombine(destination, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 var partial = target + ".part";
 
@@ -262,7 +277,7 @@ public sealed class FileTransferService : IAsyncDisposable
                     existing = 0;
                 }
 
-                Report(offer, entry.RelativePath, totalReceived, "downloading");
+                Report(offer, relative, totalReceived, "downloading");
                 totalReceived += await DownloadFileAsync(peer, offer, entry, partial, existing, totalReceived, incoming.Cancellation.Token)
                     .ConfigureAwait(false);
 
@@ -270,15 +285,15 @@ public sealed class FileTransferService : IAsyncDisposable
                 if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     File.Delete(partial);
-                    Report(offer, entry.RelativePath, totalReceived, "failed", "SHA-256 mismatch");
+                    Report(offer, relative, totalReceived, "failed", "SHA-256 mismatch");
                     return;
                 }
 
                 File.Move(partial, target, overwrite: true);
-                Report(offer, entry.RelativePath, totalReceived, "completed");
+                Report(offer, relative, totalReceived, "completed", localPath: target);
             }
 
-            Report(offer, offer.Title, totalReceived, "completed");
+            Report(offer, offer.Title, offer.TotalBytes, "completed", localPath: destination);
         }
         catch (OperationCanceledException)
         {
@@ -288,6 +303,158 @@ public sealed class FileTransferService : IAsyncDisposable
         {
             _logger.LogWarning(ex, "Transfer {TransferId} failed", offer.TransferId);
             Report(offer, offer.Title, totalReceived, "failed", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Works out where every entry of an offer is written. Loose files land directly in
+    /// <c>&lt;sender&gt;/</c>; a sent folder keeps its own name. Existing names are never
+    /// overwritten silently: the user decides (default: keep both).
+    /// </summary>
+    private async Task<List<(FileEntryDto Entry, string Relative)>> PlanLayoutAsync(
+        FileOfferDto offer, string destination, CancellationToken ct)
+    {
+        var plan = new List<(FileEntryDto Entry, string Relative)>();
+        NameConflictDecision? appliedToAll = null;
+
+        async Task<NameConflictDecision> AskAsync(string name, string full, bool isFolder)
+        {
+            if (appliedToAll is not null)
+                return appliedToAll;
+            var request = new NameConflictRequest(name, full, isFolder);
+            NameConflictDecision decision;
+            if (ConflictResolver is not null)
+            {
+                try
+                {
+                    decision = await ConflictResolver(request, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Name conflict resolver failed for {Path}", full);
+                    decision = new NameConflictDecision(NameConflictAction.KeepBoth);
+                }
+            }
+            else
+            {
+                decision = new NameConflictDecision(NameConflictAction.KeepBoth);
+            }
+
+            if (decision.ApplyToAll)
+                appliedToAll = decision;
+            return decision;
+        }
+
+        var segments = offer.Files.Select(f => RelativeSegments(f.RelativePath)).ToList();
+
+        // A sent folder is one conflict, asked once, and keeps its own name unless renamed.
+        var renamedRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var skippedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in segments.Where(s => s.Length > 1).Select(s => s[0]).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = SanitizeSegment(root);
+            var full = Path.GetFullPath(Path.Combine(destination, name));
+            if (!Directory.Exists(full) && !File.Exists(full))
+            {
+                renamedRoots[root] = name;
+                continue;
+            }
+            if (HasPartialFile(full))
+            {
+                renamedRoots[root] = name;
+                continue;
+            }
+
+            var decision = await AskAsync(name, full, isFolder: true).ConfigureAwait(false);
+            switch (decision.Action)
+            {
+                case NameConflictAction.Replace:
+                    DeleteExisting(full);
+                    renamedRoots[root] = name;
+                    break;
+                case NameConflictAction.Skip:
+                    skippedRoots.Add(root);
+                    break;
+                default:
+                    renamedRoots[root] = UniqueName(destination, name, isFolder: true);
+                    break;
+            }
+        }
+
+        for (var i = 0; i < offer.Files.Count; i++)
+        {
+            var entry = offer.Files[i];
+            var parts = segments[i];
+            if (parts.Length == 0)
+                continue;
+
+            if (parts.Length > 1)
+            {
+                if (skippedRoots.Contains(parts[0]))
+                    continue;
+                plan.Add((entry, string.Join('/', new[] { renamedRoots[parts[0]] }.Concat(parts.Skip(1)))));
+                continue;
+            }
+
+            var name = SanitizeSegment(parts[0]);
+            var full = Path.GetFullPath(Path.Combine(destination, name));
+            if (!File.Exists(full))
+            {
+                plan.Add((entry, name));
+                continue;
+            }
+            if (File.Exists(full + ".part"))
+            {
+                plan.Add((entry, name));
+                continue;
+            }
+
+            var decision = await AskAsync(name, full, isFolder: false).ConfigureAwait(false);
+            switch (decision.Action)
+            {
+                case NameConflictAction.Replace:
+                    File.Delete(full);
+                    plan.Add((entry, name));
+                    break;
+                case NameConflictAction.Skip:
+                    break;
+                default:
+                    plan.Add((entry, UniqueName(destination, name, isFolder: false)));
+                    break;
+            }
+        }
+
+        return plan;
+    }
+
+    private static string[] RelativeSegments(string relativePath) =>
+        relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+    private static bool HasPartialFile(string folder) =>
+        Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.part", SearchOption.AllDirectories).Any();
+
+    private static void DeleteExisting(string path)
+    {
+        if (Directory.Exists(path))
+            Directory.Delete(path, recursive: true);
+        else if (File.Exists(path))
+            File.Delete(path);
+    }
+
+    /// <summary>Finds <c>name (1).ext</c>, <c>name (2).ext</c>, ... in <paramref name="folder"/>.</summary>
+    internal static string UniqueName(string folder, string name, bool isFolder)
+    {
+        var stem = isFolder ? name : Path.GetFileNameWithoutExtension(name);
+        var extension = isFolder ? string.Empty : Path.GetExtension(name);
+        for (var i = 1; ; i++)
+        {
+            var candidate = $"{stem} ({i}){extension}";
+            if (!File.Exists(Path.Combine(folder, candidate)) && !Directory.Exists(Path.Combine(folder, candidate)))
+                return candidate;
         }
     }
 
@@ -339,10 +506,11 @@ public sealed class FileTransferService : IAsyncDisposable
         var expected = entry.SizeBytes - offset;
         if (received != expected)
             throw new IOException($"Incomplete transfer: expected {expected} bytes, got {received}.");
-        return received;
+        return offset + received;
     }
 
-    private void Report(FileOfferDto offer, string fileName, long transferred, string state, string? error = null)
+    private void Report(FileOfferDto offer, string fileName, long transferred, string state,
+        string? error = null, string? localPath = null)
     {
         ProgressChanged?.Invoke(this, new TransferProgress
         {
@@ -352,7 +520,79 @@ public sealed class FileTransferService : IAsyncDisposable
             BytesTransferred = transferred,
             TotalBytes = offer.TotalBytes,
             State = state,
+            Error = error,
+            LocalPath = localPath
+        });
+
+        NotifySender(offer, fileName, transferred, state, error);
+    }
+
+    /// <summary>Tells the offering side what the receiver did with the transfer.</summary>
+    private void NotifySender(FileOfferDto offer, string fileName, long transferred, string state, string? error)
+    {
+        if (!_incoming.ContainsKey(offer.TransferId))
+            return;
+        var peer = _peers.Find(offer.FromNodeId);
+        if (peer is null)
+            return;
+
+        if (state == "downloading")
+        {
+            var now = _options.TimeProvider.GetUtcNow();
+            if (_lastStatusSent.TryGetValue(offer.TransferId, out var last) &&
+                now - last < TimeSpan.FromMilliseconds(400))
+            {
+                return;
+            }
+            _lastStatusSent[offer.TransferId] = now;
+        }
+
+        var status = new TransferStatus
+        {
+            TransferId = offer.TransferId,
+            FromNodeId = _identity.NodeId,
+            State = state,
+            FileName = fileName,
+            BytesTransferred = transferred,
+            TotalBytes = offer.TotalBytes,
             Error = error
+        };
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var connection = await _connections.GetAsync(peer, _cts.Token).ConfigureAwait(false);
+                await connection.InvokeAsync("ReportTransferStatus", [status], _cts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not send status {State} of transfer {TransferId} to {Peer}",
+                    state, offer.TransferId, peer.UserName);
+            }
+            finally
+            {
+                if (state is "completed" or "failed" or "cancelled" or "skipped" or "declined")
+                    _lastStatusSent.TryRemove(offer.TransferId, out _);
+            }
+        });
+    }
+
+    private void OnTransferStatus(object? sender, TransferStatus status)
+    {
+        if (!_outgoing.TryGetValue(status.TransferId, out var transfer) || transfer.PeerNodeId != status.FromNodeId)
+            return;
+
+        var peerName = _peers.Find(status.FromNodeId)?.UserName ?? "Peer";
+        ProgressChanged?.Invoke(this, new TransferProgress
+        {
+            TransferId = status.TransferId,
+            PeerName = peerName,
+            FileName = status.FileName,
+            BytesTransferred = status.State == "completed" ? transfer.Offer.TotalBytes : status.BytesTransferred,
+            TotalBytes = transfer.Offer.TotalBytes,
+            State = status.State,
+            Error = status.Error
         });
     }
 
@@ -533,6 +773,7 @@ public sealed class FileTransferService : IAsyncDisposable
         _http.Dispose();
         _events.FileOfferReceived -= OnOfferReceived;
         _events.FileOfferAnswered -= OnOfferAnswered;
+        _events.TransferStatusReceived -= OnTransferStatus;
         _cts.Dispose();
     }
 }

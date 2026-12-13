@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Messenger.App.Services;
 using Messenger.Core;
 using Messenger.Core.Hosting;
 using Messenger.Core.Hubs;
@@ -13,13 +14,15 @@ namespace Messenger.App.ViewModels;
 public partial class MainViewModel : ObservableObject
 {
     private readonly IChatService _chat;
+    private readonly IFileLauncher _launcher;
     private readonly Dictionary<string, PeerViewModel> _peerIndex = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
     private readonly Dictionary<Guid, TransferViewModel> _transferIndex = new();
 
-    public MainViewModel(IChatService chat, AppSettings settings)
+    public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null)
     {
         _chat = chat;
+        _launcher = launcher ?? new PlatformFileLauncher();
         Settings = settings;
 
         _chat.PeerChanged += OnPeerChanged;
@@ -243,6 +246,7 @@ public partial class MainViewModel : ObservableObject
         if (_messageIndex.TryGetValue(change.MessageId, out var message))
         {
             message.State = change.State;
+            message.Failure = change.State == MessageState.Failed ? change.Reason : null;
             if (change.State == MessageState.Read && _peerIndex.TryGetValue(change.PeerNodeId, out var peer))
                 peer.Unread = 0;
         }
@@ -252,7 +256,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (_transferIndex.ContainsKey(offer.TransferId))
             return;
-        var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, incoming: true)
+        var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, incoming: true, _launcher)
         {
             TotalBytes = offer.TotalBytes
         };
@@ -267,7 +271,7 @@ public partial class MainViewModel : ObservableObject
         if (!_transferIndex.TryGetValue(progress.TransferId, out var transfer))
         {
             transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName,
-                incoming: progress.State is "downloading" or "cancelled")
+                incoming: progress.State is "downloading" or "cancelled", _launcher)
             {
                 TotalBytes = progress.TotalBytes
             };
@@ -277,10 +281,14 @@ public partial class MainViewModel : ObservableObject
         }
 
         transfer.TotalBytes = progress.TotalBytes > 0 ? progress.TotalBytes : transfer.TotalBytes;
-        transfer.BytesTransferred = progress.BytesTransferred;
+        transfer.BytesTransferred = progress.State == "completed"
+            ? transfer.TotalBytes
+            : Math.Clamp(progress.BytesTransferred, 0, Math.Max(transfer.TotalBytes, progress.BytesTransferred));
+        if (progress.LocalPath is not null)
+            transfer.SavedPath = progress.LocalPath;
         transfer.FileName = progress.FileName;
         transfer.Error = progress.Error;
-        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "cancelled" or "failed")
+        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "failed")
             transfer.State = progress.State;
     });
 

@@ -7,8 +7,7 @@ public sealed class MessengerOptions
     public int HubPort { get; set; } = 2426;
     public int DiscoveryPort { get; set; } = 2425;
     public string DataDirectory { get; set; } = DefaultDataDirectory();
-    public string DownloadDirectory { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Messenger");
+    public string DownloadDirectory { get; set; } = DefaultDownloadDirectory();
     public string? LanKey { get; set; }
     public string AppVersion { get; set; } = "2.0.0";
     public bool EnableBroadcast { get; set; } = true;
@@ -38,4 +37,8 @@ public sealed class MessengerOptions
             root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share");
         return Path.Combine(root, "LanMessenger");
     }
+
+    /// <summary>Received files go here unless settings say otherwise; named after the app data folder.</summary>
+    public static string DefaultDownloadDirectory() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "LanMessenger");
 }

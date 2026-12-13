@@ -33,4 +33,19 @@ public sealed record TransferProgress
     public long TotalBytes { get; init; }
     public required string State { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>Where a received transfer was saved; only the receiving side knows it.</summary>
+    public string? LocalPath { get; init; }
+}
+
+/// <summary>A receiver telling the sender what became of the transfer it offered.</summary>
+public sealed record TransferStatus
+{
+    public required Guid TransferId { get; init; }
+    public required string FromNodeId { get; init; }
+    public required string State { get; init; }
+    public required string FileName { get; init; }
+    public long BytesTransferred { get; init; }
+    public long TotalBytes { get; init; }
+    public string? Error { get; init; }
 }

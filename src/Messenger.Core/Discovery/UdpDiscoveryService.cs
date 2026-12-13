@@ -190,7 +190,8 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
                 HubPort = packet.HubPort,
                 AppVersion = packet.AppVersion,
                 Addresses = addresses,
-                LastSeenUtc = _options.TimeProvider.GetUtcNow()
+                LastSeenUtc = _options.TimeProvider.GetUtcNow(),
+                ClockSkewSeconds = packet.TimestampUnix - _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds()
             };
 
             _peers.Upsert(peer);

@@ -18,5 +18,12 @@ public sealed record PeerInfo
     public IReadOnlyList<string> Addresses { get; init; } = [];
     public DateTimeOffset LastSeenUtc { get; init; } = DateTimeOffset.UtcNow;
 
+    /// <summary>
+    /// Peer's clock minus ours, in seconds, as measured when its last announcement arrived
+    /// (positive means the peer's clock is ahead). A hub rejects signed connections when this is far
+    /// from zero, so it explains a message that keeps failing while the peer is reachable.
+    /// </summary>
+    public long ClockSkewSeconds { get; init; }
+
     public string PrimaryAddress => Addresses.Count > 0 ? Addresses[0] : "";
 }

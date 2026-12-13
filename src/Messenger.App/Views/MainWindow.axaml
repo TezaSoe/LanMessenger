@@ -125,6 +125,8 @@
                               VerticalAlignment="Center" ToolTip.Tip="Send this message again"/>
                     </StackPanel>
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Failure}" IsVisible="{Binding HasFailure}"
+                               TextWrapping="Wrap" FontSize="11" Foreground="#C42B1C"/>
                   </StackPanel>
                 </Border>
               </DataTemplate>
@@ -177,8 +179,14 @@
                                   Command="{Binding ResumeCommand}" Padding="10,4"/>
                         </StackPanel>
                       </Grid>
+                      <TextBlock Text="{Binding SavedPath}" IsVisible="{Binding HasSavedPath}" FontSize="11"
+                                 Opacity="0.6" TextTrimming="CharacterEllipsis"/>
                       <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
                                  Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
+                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanOpenSavedPath}">
+                        <Button Content="Open" Command="{Binding OpenSavedPathCommand}" Padding="10,4"/>
+                        <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,4"/>
+                      </StackPanel>
                     </StackPanel>
                   </Border>
                 </DataTemplate>

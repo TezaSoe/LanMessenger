@@ -4,6 +4,7 @@ using Microsoft.Extensions.Time.Testing;
 using Messenger.Core.Hosting;
 using Messenger.Core.Models;
 using Messenger.Core.Networking;
+using Messenger.Core.Security;
 using Xunit;
 
 namespace Messenger.Core.Tests;
@@ -162,5 +163,124 @@ public class MessagingTests
         Assert.Equal(2, history.Count);
         Assert.All(history, m => Assert.Contains(m.Id, new[] { first.Id, second.Id }));
         Assert.Equal(MessageState.Pending, history.Single(m => m.Id == second.Id).State);
+    }
+
+    /// <summary>Opens a hub connection the way a peer with the given clock would (see HubConnectionPool.Build).</summary>
+    private static async Task<HubConnection> ConnectToHubAsync(MessengerNode node, string peerNodeId, long timestamp,
+        string? lanKey)
+    {
+        var sig = Uri.EscapeDataString(new LanKeyAuthenticator(lanKey).BuildConnectionSignature(peerNodeId, timestamp));
+        var connection = new HubConnectionBuilder()
+            .WithUrl($"http://127.0.0.1:{node.Options.HubPort}/hub" +
+                     $"?nodeId={Uri.EscapeDataString(peerNodeId)}&ts={timestamp}&sig={sig}")
+            .Build();
+        await connection.StartAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        return connection;
+    }
+
+    private static PeerInfo UnknownPeer(string nodeId) => new()
+    {
+        NodeId = nodeId,
+        UserName = nodeId,
+        HostName = "host",
+        HubPort = 2426,
+        Addresses = ["127.0.0.1"],
+        LastSeenUtc = DateTimeOffset.UtcNow
+    };
+
+    /// <summary>A connection the hub answers and then closes, as it does when it rejects a peer.</summary>
+    private sealed class ClosesAfterHandshakeConnection : IPeerConnection
+    {
+        public HubConnectionState State => HubConnectionState.Disconnected;
+
+        public Task StartAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task InvokeAsync(string method, object?[] args, CancellationToken ct = default) =>
+            throw new InvalidOperationException("The 'InvokeCoreAsync' method cannot be called if the connection is not active");
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_message_rejected_for_clock_skew_says_so_on_the_failed_message()
+    {
+        await using var cluster = new TestCluster();
+        var clock = new FakeTimeProvider();
+        var node = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: clock, lanKey: "s3cret");
+        node.Connections.ConnectFactory = _ => new ClosesAfterHandshakeConnection();
+        node.Peers.Upsert(new PeerInfo
+        {
+            NodeId = "skewed-peer",
+            UserName = "Skewed",
+            HostName = "windows-pc",
+            HubPort = 2426,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = clock.GetUtcNow(),
+            ClockSkewSeconds = -3 * 86400
+        });
+        var changes = new ConcurrentQueue<MessageStateChanged>();
+        node.Messaging.MessageStateChanged += (_, change) => changes.Enqueue(change);
+
+        var sent = Assert.Single(await node.Messaging.SendTextAsync(["skewed-peer"], "hello?"));
+        for (var i = 0; i < 5; i++)
+            await node.Messaging.RetryPendingAsync();
+
+        var failed = Assert.Single(changes, change => change.MessageId == sent.Id && change.State == MessageState.Failed);
+        Assert.Equal("Peer rejected: clocks differ by 3 days", failed.Reason);
+    }
+
+    [Fact]
+    public async Task An_offline_peer_is_not_reported_as_a_clock_skew_rejection()
+    {
+        await using var cluster = new TestCluster();
+        var a = await AddNodeWithUnreachablePeerAsync(cluster);
+        var changes = new ConcurrentQueue<MessageStateChanged>();
+        a.Messaging.MessageStateChanged += (_, change) => changes.Enqueue(change);
+
+        var sent = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "are you there?"));
+        for (var i = 0; i < 5; i++)
+            await a.Messaging.RetryPendingAsync();
+
+        var failed = Assert.Single(changes, change => change.MessageId == sent.Id && change.State == MessageState.Failed);
+        Assert.Null(failed.Reason);
+    }
+
+    [Fact]
+    public async Task Hub_accepts_a_peer_whose_clock_is_days_off_when_no_LAN_key_is_set()
+    {
+        await using var cluster = new TestCluster();
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        b.Peers.Upsert(UnknownPeer("Windows-PC"));
+
+        var threeDaysBehind = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3 * 86400;
+        await using var connection = await ConnectToHubAsync(b, "Windows-PC", threeDaysBehind, lanKey: null);
+
+        // The handshake alone proves nothing: a rejected peer is closed a few milliseconds later.
+        await Task.Delay(300);
+        Assert.Equal(HubConnectionState.Connected, connection.State);
+    }
+
+    [Fact]
+    public async Task Hub_rejects_a_peer_whose_clock_is_days_off_when_a_LAN_key_is_set()
+    {
+        await using var cluster = new TestCluster();
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            lanKey: "s3cret");
+        b.Peers.Upsert(UnknownPeer("Fresh-PC"));
+        b.Peers.Upsert(UnknownPeer("Skewed-PC"));
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        // Control: a current timestamp and a valid signature connect, so only the skew can be the cause.
+        await using (var fresh = await ConnectToHubAsync(b, "Fresh-PC", now, "s3cret"))
+        {
+            await Task.Delay(300);
+            Assert.Equal(HubConnectionState.Connected, fresh.State);
+        }
+
+        await using var skewed = await ConnectToHubAsync(b, "Skewed-PC", now - 3 * 86400, "s3cret");
+        Assert.True(await TestCluster.WaitUntilAsync(
+            () => skewed.State != HubConnectionState.Connected, timeoutMs: 5000),
+            "the hub must close a connection whose clock is 3 days off when a LAN key is set");
     }
 }

@@ -33,6 +33,13 @@ public partial class MessageViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RetryCommand))]
     private MessageState _state;
 
+    /// <summary>Why the message failed, shown under the status when there is one.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFailure))]
+    private string? _failure;
+
+    public bool HasFailure => !string.IsNullOrEmpty(Failure);
+
     public bool IsFailed => State == MessageState.Failed;
 
     public bool CanRetry => IsFailed && IsOutgoing;

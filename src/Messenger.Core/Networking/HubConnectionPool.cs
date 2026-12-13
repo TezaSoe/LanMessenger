@@ -17,6 +17,9 @@ public sealed class HubConnectionPool : IAsyncDisposable
     private readonly ILogger<HubConnectionPool> _logger;
     private bool _disposed;
 
+    /// <summary>How many times a connection that dies right after the handshake is rebuilt.</summary>
+    private const int ConnectAttempts = 2;
+
     public HubConnectionPool(
         NodeIdentity identity,
         LanKeyAuthenticator auth,
@@ -49,22 +52,41 @@ public sealed class HubConnectionPool : IAsyncDisposable
         await _connectGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_connections.TryGetValue(peer.NodeId, out existing) &&
-                existing.State is HubConnectionState.Connected)
-                return existing;
+            for (var attempt = 1; ; attempt++)
+            {
+                if (_connections.TryGetValue(peer.NodeId, out existing) &&
+                    existing.State is HubConnectionState.Connected)
+                    return existing;
 
-            var connection = Build(peer);
-            _connections[peer.NodeId] = connection;
-            try
-            {
-                await StartAsync(connection, peer, ct).ConfigureAwait(false);
-                return connection;
-            }
-            catch
-            {
+                var connection = Build(peer);
+                _connections[peer.NodeId] = connection;
+                try
+                {
+                    await StartAsync(connection, peer, ct).ConfigureAwait(false);
+
+                    // StartAsync only proves the handshake completed. A hub that aborts right after it
+                    // (for example because it rejected us) leaves the connection closed, and invoking
+                    // on that throws "InvokeCoreAsync cannot be called if the connection is not active".
+                    if (connection.State == HubConnectionState.Connected)
+                        return connection;
+
+                    _logger.LogWarning(
+                        "Peer {NodeId} closed the connection right after the handshake (state {State}); reconnecting",
+                        peer.NodeId, connection.State);
+                }
+                catch
+                {
+                    _connections.TryRemove(peer.NodeId, out _);
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+
                 _connections.TryRemove(peer.NodeId, out _);
                 await connection.DisposeAsync().ConfigureAwait(false);
-                throw;
+
+                if (attempt >= ConnectAttempts)
+                    throw new PeerConnectionClosedException(
+                        $"Peer {peer.NodeId} closed the connection right after the handshake.");
             }
         }
         finally
@@ -137,3 +159,6 @@ public sealed class HubConnectionPool : IAsyncDisposable
         _connectGate.Dispose();
     }
 }
+
+/// <summary>The handshake completed but the peer closed the connection instead of staying connected.</summary>
+public sealed class PeerConnectionClosedException(string message) : Exception(message);

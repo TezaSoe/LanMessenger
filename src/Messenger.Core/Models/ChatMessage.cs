@@ -36,4 +36,7 @@ public sealed record MessageStateChanged
     public required Guid MessageId { get; init; }
     public required string PeerNodeId { get; init; }
     public required MessageState State { get; init; }
+
+    /// <summary>Why the message failed, in words for the user (for example a clock-skew rejection).</summary>
+    public string? Reason { get; init; }
 }
