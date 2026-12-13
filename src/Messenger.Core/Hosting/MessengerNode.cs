@@ -175,6 +175,11 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
 
     public Task RetryPendingAsync(CancellationToken ct = default) => Messaging.RetryPendingAsync(ct);
 
+    public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) =>
+        Messaging.RetryMessageAsync(messageId, ct);
+
+    public Task RefreshPeersAsync(CancellationToken ct = default) => Discovery.SendAsync("hello", null, ct);
+
     public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) =>
         Messaging.MarkIncomingReadAsync(peerNodeId, ct);
 

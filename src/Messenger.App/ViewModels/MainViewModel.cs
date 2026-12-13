@@ -27,6 +27,9 @@ public partial class MainViewModel : ObservableObject
         _chat.MessageStateChanged += OnMessageStateChanged;
         _chat.FileOfferReceived += OnFileOfferReceived;
         _chat.TransferProgressChanged += OnTransferProgressChanged;
+
+        Messages.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowEmptyConversation));
+        Peers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoPeers));
     }
 
     public AppSettings Settings { get; }
@@ -41,6 +44,8 @@ public partial class MainViewModel : ObservableObject
     public string SelfDetail => $"{_chat.Self.HostName} · {_chat.Self.Os}";
     public string Version => $"v{_chat.Self.AppVersion}";
 
+    public IReadOnlyList<string> PeerSortOptions { get; } = ["Name", "Host", "OS", "Unread"];
+
     [ObservableProperty]
     private PeerViewModel? _selectedPeer;
 
@@ -54,9 +59,20 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasTransfers;
 
+    [ObservableProperty]
+    private string _peerSort = "Name";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SortDirectionGlyph))]
+    private bool _sortDescending;
+
+    public string SortDirectionGlyph => SortDescending ? "↓" : "↑";
+
     public string ConversationTitle => SelectedPeer?.Name ?? "Select a peer";
     public bool HasConversation => SelectedPeer is not null;
     public bool HasPeers => Peers.Count > 0;
+    public bool HasNoPeers => Peers.Count == 0;
+    public bool ShowEmptyConversation => HasConversation && Messages.Count == 0;
 
     public Task InitializeAsync()
     {
@@ -104,6 +120,55 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task RefreshAsync()
+    {
+        StatusText = "Refreshing peers…";
+        await _chat.RefreshPeersAsync();
+        OnUi(() =>
+        {
+            RefreshPeers();
+            UpdateStatus();
+        });
+    }
+
+    [RelayCommand]
+    private void ToggleSortDirection() => SortDescending = !SortDescending;
+
+    partial void OnPeerSortChanged(string value) => ApplyPeerSort();
+
+    partial void OnSortDescendingChanged(bool value) => ApplyPeerSort();
+
+    private void ApplyPeerSort()
+    {
+        if (Peers.Count < 2)
+            return;
+
+        Comparison<PeerViewModel> compare = PeerSort switch
+        {
+            "Host" => (a, b) => string.Compare(a.HostName, b.HostName, StringComparison.CurrentCultureIgnoreCase),
+            "OS" => (a, b) => string.Compare(a.Os, b.Os, StringComparison.CurrentCultureIgnoreCase),
+            "Unread" => (a, b) => a.Unread.CompareTo(b.Unread),
+            _ => (a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase)
+        };
+
+        var sorted = Peers.ToList();
+        sorted.Sort(compare);
+        if (SortDescending)
+            sorted.Reverse();
+
+        var selected = SelectedPeer;
+        for (var target = 0; target < sorted.Count; target++)
+        {
+            var current = Peers.IndexOf(sorted[target]);
+            if (current != target)
+                Peers.Move(current, target);
+        }
+
+        if (selected is not null && SelectedPeer != selected)
+            SelectedPeer = selected;
+    }
+
+    [RelayCommand]
     private void ToggleRecipient(PeerViewModel peer) => peer.IsSelected = !peer.IsSelected;
 
     public async Task SendFilesAsync(IReadOnlyList<string> paths)
@@ -140,14 +205,22 @@ public partial class MainViewModel : ObservableObject
         else
         {
             var added = new PeerViewModel(change.Peer);
+            added.PropertyChanged += OnPeerPropertyChanged;
             _peerIndex[change.Peer.NodeId] = added;
             Peers.Add(added);
         }
 
+        ApplyPeerSort();
         OnPropertyChanged(nameof(HasPeers));
         SendCommand.NotifyCanExecuteChanged();
         UpdateStatus();
     });
+
+    private void OnPeerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PeerViewModel.Unread) && PeerSort == "Unread")
+            ApplyPeerSort();
+    }
 
     private void OnMessageReceived(object? sender, ChatMessage message) => OnUi(() =>
     {
@@ -215,6 +288,7 @@ public partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(ConversationTitle));
         OnPropertyChanged(nameof(HasConversation));
+        OnPropertyChanged(nameof(ShowEmptyConversation));
         SendCommand.NotifyCanExecuteChanged();
         if (value is not null)
             _ = LoadConversationAsync(value);
@@ -242,7 +316,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var vm = new MessageViewModel(message);
+        var vm = new MessageViewModel(message, _chat);
         _messageIndex[message.Id] = vm;
         Messages.Add(vm);
     }
@@ -267,6 +341,7 @@ public partial class MainViewModel : ObservableObject
             if (_peerIndex.Remove(stale, out var removed))
                 Peers.Remove(removed);
         }
+        ApplyPeerSort();
         OnPropertyChanged(nameof(HasPeers));
     }
 

@@ -104,6 +104,18 @@ public sealed class MessageService : IAsyncDisposable
         }
     }
 
+    public async Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default)
+    {
+        var pending = await _store.GetPendingAsync(ct).ConfigureAwait(false);
+        var message = pending.FirstOrDefault(m => m.Id == messageId);
+        if (message is null || _peers.Find(message.PeerNodeId) is not { } peer)
+            return false;
+
+        _attempts.TryRemove(messageId, out _);
+        await DeliverAsync(message, peer, ct).ConfigureAwait(false);
+        return true;
+    }
+
     public async Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default)
     {
         var conversation = await _store.GetConversationAsync(peerNodeId, 200, ct).ConfigureAwait(false);
@@ -125,7 +137,7 @@ public sealed class MessageService : IAsyncDisposable
             try
             {
                 var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-                await connection.InvokeAsync("MarkRead", message.Id, ct).ConfigureAwait(false);
+                await connection.InvokeAsync("MarkRead", [message.Id], ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -155,7 +167,7 @@ public sealed class MessageService : IAsyncDisposable
         try
         {
             var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-            await connection.InvokeAsync("DeliverMessage", envelope, ct).ConfigureAwait(false);
+            await connection.InvokeAsync("DeliverMessage", [envelope], ct).ConfigureAwait(false);
             await SetStateAsync(message, MessageState.Sent, ct).ConfigureAwait(false);
             _attempts[message.Id] = 0;
         }
@@ -220,7 +232,7 @@ public sealed class MessageService : IAsyncDisposable
             if (_peers.Find(envelope.FromNodeId) is { } peer)
             {
                 var connection = await _connections.GetAsync(peer).ConfigureAwait(false);
-                await connection.InvokeAsync("Acknowledge", envelope.Id).ConfigureAwait(false);
+                await connection.InvokeAsync("Acknowledge", [envelope.Id]).ConfigureAwait(false);
             }
         }
         catch (Exception ex)

@@ -87,7 +87,7 @@ public partial class App : Application
             return;
         try
         {
-            var iconUri = new Uri("avares://Messenger.App/Assets/app.ico");
+            var iconUri = new Uri("avares://Messenger/Assets/app.ico");
             var icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(iconUri));
             var menu = new NativeMenu();
             var show = new NativeMenuItem("Show Messenger");

@@ -9,7 +9,7 @@ namespace Messenger.Core.Networking;
 
 public sealed class HubConnectionPool : IAsyncDisposable
 {
-    private readonly ConcurrentDictionary<string, HubConnection> _connections = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IPeerConnection> _connections = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private readonly NodeIdentity _identity;
     private readonly LanKeyAuthenticator _auth;
@@ -23,15 +23,18 @@ public sealed class HubConnectionPool : IAsyncDisposable
         _logger = logger;
     }
 
-    public async Task<HubConnection> GetAsync(PeerInfo peer, CancellationToken ct = default)
+    /// <summary>Replaces the SignalR connection factory; tests inject fake connections.</summary>
+    internal Func<PeerInfo, IPeerConnection>? ConnectFactory { get; set; }
+
+    public async Task<IPeerConnection> GetAsync(PeerInfo peer, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         if (_connections.TryGetValue(peer.NodeId, out var existing))
         {
+            // Only a live connection can carry a message. A connecting or reconnecting one
+            // throws InvalidOperationException on InvokeAsync, so it has to be replaced.
             if (existing.State == HubConnectionState.Connected)
-                return existing;
-            if (existing.State is HubConnectionState.Connecting or HubConnectionState.Reconnecting)
                 return existing;
             _connections.TryRemove(peer.NodeId, out _);
             await existing.DisposeAsync().ConfigureAwait(false);
@@ -64,17 +67,21 @@ public sealed class HubConnectionPool : IAsyncDisposable
         }
     }
 
-    private HubConnection Build(PeerInfo peer)
+    private IPeerConnection Build(PeerInfo peer)
     {
+        if (ConnectFactory is { } factory)
+            return factory(peer);
+
         var address = ChooseAddress(peer);
         var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var sig = Uri.EscapeDataString(_auth.BuildConnectionSignature(_identity.NodeId, ts));
         var url = $"http://{address}:{peer.HubPort}/hub?nodeId={Uri.EscapeDataString(_identity.NodeId)}&ts={ts}&sig={sig}";
 
-        return new HubConnectionBuilder()
+        var hub = new HubConnectionBuilder()
             .WithUrl(url)
             .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)])
             .Build();
+        return new SignalRPeerConnection(hub);
     }
 
     private static string ChooseAddress(PeerInfo peer)

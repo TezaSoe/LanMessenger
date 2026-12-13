@@ -5,7 +5,8 @@ SignalR hub on Kestrel and also connects out to peers' hubs. Branch: `revive-cro
 
 ## Status
 
-Phases 1–5 done, 36 tests passing. Next: Phase 6 full UI, Phase 7 packaging + CI.
+Phases 1–7 done, 39 tests passing. Packaging and CI are in the tree; what remains needs real
+machines and a release run on GitHub-hosted runners.
 
 ## Layout
 
@@ -32,36 +33,46 @@ Windows-invalid name sanitising, 30 min offer expiry, single-use tokens.
 Phase 5 — persistence (`Storage/`, `AppSettings.cs`): chat history in SQLite through EF Core with
 an initial migration (`Storage/Migrations/`), settings in JSON, both behind `IMessageStore` /
 `ISettingsStore` so export/import, an outbox table or DB encryption can be added later.
-Phase 6 (partial) — Avalonia UI: peer list, compose with multi-select recipients and drag & drop
-files/folders, received-message popup window, transfer list with progress, cancel and resume,
-settings window
+Phase 6 — Avalonia UI: peer list with sorting (Name / Host / OS / Unread, direction toggle) and a
+Refresh action that re-asks the LAN, compose with multi-select recipients and drag & drop
+files/folders, per-message Retry on failed outgoing messages, received-message popup window,
+transfer list with progress, cancel and resume, settings window
 (user name, group, ports, download folder, shared LAN key), tray icon with minimize-to-tray,
-light/dark/follow-system theme, About window.
+light/dark/follow-system theme, About window, empty states for peers and conversations.
 Cross-cutting: `TimeProvider` injected for heartbeat, peer expiry, offer timeout and outbox retry;
-rolling file logger; 36 tests green.
+rolling file logger; 39 tests green.
+
+Reliability fix: `HubConnectionPool` only hands out connections in the `Connected` state; a
+connecting or reconnecting connection is dropped and replaced, because invoking on one throws
+`InvalidOperationException` (found while adding per-message retry). `IPeerConnection` abstracts
+the SignalR client, so `HubConnectionPoolTests` proves this with fake connections and no network.
+
+Phase 7 — packaging and CI (done in this tree):
+- `build/publish.sh` (bash) and `build/publish.ps1` (PowerShell) publish self-contained
+  single-file builds for `win-x64`, `win-arm64`, `linux-x64`, `osx-x64`, `osx-arm64` into
+  `artifacts/`; the version comes from `VERSION` (default `0.1.0`).
+- macOS: `.app` bundle built on macOS only — `build/macos/Info.plist` (with
+  `NSLocalNetworkUsageDescription`), `.icns` from `build/assets/messenger.png` via sips/iconutil,
+  ad-hoc `codesign`, zipped with `ditto`. Elsewhere the osx RIDs are zipped as plain output.
+- Linux: tar.gz with `Messenger`, `Messenger.desktop` and `messenger.png`. Windows: zip.
+- `.github/workflows/ci.yml`: build + test on Ubuntu/Windows/macOS on every push and PR;
+  packaging matrix for the five RIDs on `v*` tags and manual runs, each uploaded as an artifact.
+- `README.md`: requirements, ports, run, two instances locally, publishing and Gatekeeper notes.
 
 ## Remaining
 
-Phase 6 — full UI:
+Phase 6 — manual checks that need real machines:
 - Verify tray behaviour and theme switching on Windows, Linux (X11/Wayland, GNOME/KDE) and macOS;
   the app must stay usable where no tray exists.
-- Peer list: sorting is not implemented (the spec asks for sortable columns), and the peer
-  list has no explicit refresh action beyond manual "add peer by IP".
-- Failed messages can only be retried queue-wide ("Retry queue"), not per message.
-- macOS: `NSLocalNetworkUsageDescription` and first-run prompts; Wayland has no broadcast
-  dependency work beyond manual peer add.
+- macOS: first-run local-network prompt (`NSLocalNetworkUsageDescription` is in the bundle).
 - Manual cross-machine checks: broadcast discovery on real LANs, firewall prompts, two instances
   on one host.
 
-Phase 7 — packaging and CI:
-- `build/publish.sh` + `publish.ps1` for self-contained single-file publishes per RID:
-  `win-x64`, `win-arm64`, `linux-x64`, `osx-x64`, `osx-arm64`.
-- macOS `.app` bundle with `Info.plist` (`NSLocalNetworkUsageDescription`), icon from
-  `legacy/Messenger/Main.ico`, ad-hoc codesign, zip; document Gatekeeper first-run steps.
-- Linux tar.gz with `.desktop` file and icon (AppImage optional); Windows zip.
-- GitHub Actions workflow: build + test on ubuntu, windows, macos, upload the five artifacts.
-- `README.md`: how it works, ports (UDP 2425, TCP 2426), firewall setup per OS, running two
-  instances locally, opening the unsigned macOS app.
+Phase 7 — before a real release:
+- Run the packaging workflow on GitHub-hosted runners once (macOS bundling and Windows zip
+  cannot be verified from this Linux container).
+- Notarisation and paid signing identities for macOS/Windows (ad-hoc signature only today).
+- AppImage for Linux is optional and not built.
 
 ## Build and test
 

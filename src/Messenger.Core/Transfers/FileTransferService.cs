@@ -161,7 +161,7 @@ public sealed class FileTransferService : IAsyncDisposable
         };
 
         var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("OfferFile", offer, ct).ConfigureAwait(false);
+        await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
 
         ProgressChanged?.Invoke(this, new TransferProgress
         {
@@ -191,7 +191,7 @@ public sealed class FileTransferService : IAsyncDisposable
         _incoming[transferId] = incoming;
 
         var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("RespondToOffer", transferId, _identity.NodeId, true, ct).ConfigureAwait(false);
+        await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], ct).ConfigureAwait(false);
 
         incoming.Task = Task.Run(() => DownloadAsync(incoming), CancellationToken.None);
         return true;
@@ -205,7 +205,7 @@ public sealed class FileTransferService : IAsyncDisposable
         if (peer is null)
             return;
         var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("RespondToOffer", transferId, _identity.NodeId, false, ct).ConfigureAwait(false);
+        await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, false], ct).ConfigureAwait(false);
     }
 
     public void Cancel(Guid transferId)

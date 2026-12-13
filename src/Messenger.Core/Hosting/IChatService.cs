@@ -20,6 +20,8 @@ public interface IChatService
     Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default);
     Task RetryPendingAsync(CancellationToken ct = default);
+    Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default);
+    Task RefreshPeersAsync(CancellationToken ct = default);
     Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default);
     Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default);
     Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default);

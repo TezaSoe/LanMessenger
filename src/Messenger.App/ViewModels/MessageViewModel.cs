@@ -1,13 +1,19 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Messenger.Core;
+using Messenger.Core.Hosting;
 using Messenger.Core.Models;
 
 namespace Messenger.App.ViewModels;
 
 public partial class MessageViewModel : ObservableObject
 {
-    public MessageViewModel(ChatMessage message)
+    private readonly IChatService _chat;
+
+    public MessageViewModel(ChatMessage message, IChatService chat)
     {
         Model = message;
+        _chat = chat;
         _state = message.State;
     }
 
@@ -23,9 +29,16 @@ public partial class MessageViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText))]
     [NotifyPropertyChangedFor(nameof(IsFailed))]
+    [NotifyPropertyChangedFor(nameof(CanRetry))]
+    [NotifyCanExecuteChangedFor(nameof(RetryCommand))]
     private MessageState _state;
 
     public bool IsFailed => State == MessageState.Failed;
+
+    public bool CanRetry => IsFailed && IsOutgoing;
+
+    [RelayCommand(CanExecute = nameof(CanRetry))]
+    private async Task RetryAsync() => await _chat.RetryMessageAsync(Id);
 
     public string StatusText => State switch
     {

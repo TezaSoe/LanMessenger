@@ -115,4 +115,32 @@ public class MessagingTests
         var history = await a.Messaging.GetConversationAsync("offline-peer");
         Assert.Equal(MessageState.Failed, history.Single().State);
     }
+
+    [Fact]
+    public async Task Retrying_one_message_targets_only_that_message()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+
+        a.Peers.Upsert(new PeerInfo
+        {
+            NodeId = "offline-peer",
+            UserName = "Offline",
+            HostName = "nowhere",
+            HubPort = 1,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = DateTimeOffset.UtcNow
+        });
+
+        var first = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "first"));
+        var second = Assert.Single(await a.Messaging.SendTextAsync(["offline-peer"], "second"));
+
+        Assert.True(await a.Messaging.RetryMessageAsync(first.Id));
+        Assert.False(await a.Messaging.RetryMessageAsync(Guid.NewGuid()));
+
+        var history = await a.Messaging.GetConversationAsync("offline-peer");
+        Assert.Equal(2, history.Count);
+        Assert.All(history, m => Assert.Contains(m.Id, new[] { first.Id, second.Id }));
+        Assert.Equal(MessageState.Pending, history.Single(m => m.Id == second.Id).State);
+    }
 }

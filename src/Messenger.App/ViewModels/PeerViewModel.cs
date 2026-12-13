@@ -20,6 +20,8 @@ public partial class PeerViewModel : ObservableObject
 
     public string NodeId => Peer.NodeId;
     public string Name => Peer.UserName;
+    public string HostName => Peer.HostName;
+    public string Os => Peer.Os;
     public string Detail => $"{Peer.HostName} · {Peer.Os}";
     public bool HasUnread => Unread > 0;
     public string UnreadText => Unread > 99 ? "99+" : Unread.ToString();
@@ -28,6 +30,8 @@ public partial class PeerViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(NodeId));
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(HostName));
+        OnPropertyChanged(nameof(Os));
         OnPropertyChanged(nameof(Detail));
     }
 }

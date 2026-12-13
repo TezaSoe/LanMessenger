@@ -6,7 +6,7 @@
         Title="LAN Messenger"
         Width="1020" Height="720"
         MinWidth="820" MinHeight="560"
-        Icon="avares://Messenger.App/Assets/app.ico"
+        Icon="avares://Messenger/Assets/app.ico"
         DragDrop.AllowDrop="True"
         DragDrop.DragOver="OnDragOver"
         DragDrop.Drop="OnDrop"
@@ -51,29 +51,49 @@
             <TextBlock Text="{Binding SelfDetail}" FontSize="11" Opacity="0.65" TextWrapping="Wrap"/>
           </StackPanel>
         </Border>
-        <TextBlock DockPanel.Dock="Top" Text="PEERS ON THE LAN" FontSize="10" Margin="14,6,14,4"
-                   Opacity="0.55"/>
-        <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
-                 Background="Transparent" Margin="4">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:PeerViewModel">
-              <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
-                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
-                          ToolTip.Tip="Include this peer when sending"/>
-                <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                  <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"/>
-                </StackPanel>
-                <Border Grid.Column="2" IsVisible="{Binding HasUnread}" MinWidth="20" Height="20"
-                        CornerRadius="10" Background="{DynamicResource SystemAccentColor}"
-                        VerticalAlignment="Center">
-                  <TextBlock Text="{Binding UnreadText}" Foreground="White" FontSize="10"
-                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
-              </Grid>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="14,6,10,4">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="PEERS ON THE LAN" FontSize="10" Opacity="0.55" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshCommand}"
+                    Padding="8,2" FontSize="11" Height="24"
+                    ToolTip.Tip="Ask the LAN for peers again"/>
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <ComboBox HorizontalAlignment="Stretch" Height="26" FontSize="11"
+                      ItemsSource="{Binding PeerSortOptions}" SelectedItem="{Binding PeerSort}"
+                      ToolTip.Tip="Sort peers by"/>
+            <Button Grid.Column="1" Content="{Binding SortDirectionGlyph}" Width="28" Height="26"
+                    FontSize="11" Padding="0" Command="{Binding ToggleSortDirectionCommand}"
+                    ToolTip.Tip="Toggle sort direction"/>
+          </Grid>
+        </StackPanel>
+        <Grid>
+          <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
+                   Background="Transparent" Margin="4">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:PeerViewModel">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                  <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                            ToolTip.Tip="Include this peer when sending"/>
+                  <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"/>
+                  </StackPanel>
+                  <Border Grid.Column="2" IsVisible="{Binding HasUnread}" MinWidth="20" Height="20"
+                          CornerRadius="10" Background="{DynamicResource SystemAccentColor}"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding UnreadText}" Foreground="White" FontSize="10"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock IsVisible="{Binding HasNoPeers}" IsHitTestVisible="False"
+                     Text="Searching the LAN…" TextAlignment="Center" TextWrapping="Wrap"
+                     FontSize="12" Opacity="0.5" Margin="24,32,24,0" MaxWidth="200"
+                     HorizontalAlignment="Center" VerticalAlignment="Top"/>
+        </Grid>
       </DockPanel>
 
       <Border Grid.Column="1" Background="{DynamicResource SystemControlForegroundBaseLowBrush}"/>
@@ -100,6 +120,9 @@
                       <TextBlock Text="{Binding Time}" FontSize="11" Opacity="0.55"/>
                       <TextBlock Text="{Binding StatusText}" IsVisible="{Binding IsOutgoing}"
                                  FontSize="11" Opacity="0.55"/>
+                      <Button Content="Retry" IsVisible="{Binding CanRetry}"
+                              Command="{Binding RetryCommand}" Padding="6,1" FontSize="10"
+                              VerticalAlignment="Center" ToolTip.Tip="Send this message again"/>
                     </StackPanel>
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap"/>
                   </StackPanel>
@@ -109,6 +132,9 @@
           </ListBox>
           <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
                      IsVisible="{Binding !HasConversation}" Opacity="0.5"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <TextBlock Text="No messages yet. Say hello."
+                     IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Grid>
 
