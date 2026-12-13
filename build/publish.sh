@@ -26,6 +26,10 @@ mkdir -p "$ARTIFACTS"
 publish() {
     local rid=$1 out="$WORK/$rid"
     rm -rf "$out"
+    # A RID restore expands the committed packages.lock.json with per-RID
+    # sections; write this one to obj/ instead so publishing never edits it.
+    dotnet restore "$PROJECT" -r "$rid" \
+        -p:NuGetLockFilePath=obj/publish.lock.json
     dotnet publish "$PROJECT" \
         -c Release -r "$rid" --self-contained true \
         -p:Version="$VERSION" \
@@ -33,6 +37,7 @@ publish() {
         -p:IncludeNativeLibrariesForSelfExtract=true \
         -p:EnableCompressionInSingleFile=true \
         -p:DebugType=embedded \
+        --no-restore \
         -o "$out"
     echo "  published $rid ($(du -sh "$out" | cut -f1))"
 }

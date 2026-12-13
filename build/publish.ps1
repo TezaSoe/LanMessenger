@@ -23,6 +23,11 @@ foreach ($Rid in $Rids) {
     $Out = Join-Path $Work $Rid
     if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 
+    # A RID restore expands the committed packages.lock.json with per-RID
+    # sections; write this one to obj/ instead so publishing never edits it.
+    dotnet restore $Project -r $Rid -p:NuGetLockFilePath=obj/publish.lock.json
+    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed for $Rid" }
+
     dotnet publish $Project `
         -c Release -r $Rid --self-contained true `
         -p:Version=$Version `
@@ -30,6 +35,7 @@ foreach ($Rid in $Rids) {
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:EnableCompressionInSingleFile=true `
         -p:DebugType=embedded `
+        --no-restore `
         -o $Out
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $Rid" }
 
@@ -40,5 +46,5 @@ foreach ($Rid in $Rids) {
 }
 
 Write-Host ''
-Write-Host "Artifacts in $Artifacts:"
+Write-Host "Artifacts in ${Artifacts}:"
 Get-ChildItem $Artifacts | ForEach-Object { Write-Host ("  {0} ({1:N1} MB)" -f $_.Name, ($_.Length / 1MB)) }
