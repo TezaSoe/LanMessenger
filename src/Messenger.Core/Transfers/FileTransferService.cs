@@ -10,6 +10,7 @@ using Messenger.Core.Models;
 using Messenger.Core.Networking;
 using Messenger.Core.Peers;
 using Messenger.Core.Security;
+using Messenger.Core.Storage;
 
 namespace Messenger.Core.Transfers;
 
@@ -48,6 +49,7 @@ public sealed class FileTransferService : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, IncomingTransfer> _incoming = new();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly ITransferStore? _store;
     private Task? _expiryLoop;
 
     /// <summary>
@@ -57,7 +59,8 @@ public sealed class FileTransferService : IAsyncDisposable
     public Func<NameConflictRequest, CancellationToken, Task<NameConflictDecision>>? ConflictResolver { get; set; }
 
     public FileTransferService(MessengerOptions options, NodeIdentity identity, PeerRegistry peers,
-        HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger)
+        HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger,
+        ITransferStore? transferStore = null, HttpMessageHandler? httpHandler = null)
     {
         _options = options;
         _identity = identity;
@@ -66,7 +69,9 @@ public sealed class FileTransferService : IAsyncDisposable
         _auth = auth;
         _events = events;
         _logger = logger;
-        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+        _store = transferStore;
+        _http = new HttpClient(httpHandler ??
+            new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = options.ConnectTimeout })
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -171,38 +176,42 @@ public sealed class FileTransferService : IAsyncDisposable
         var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
         await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
 
-        ProgressChanged?.Invoke(this, new TransferProgress
-        {
-            TransferId = transferId,
-            PeerName = peer.UserName,
-            FileName = offer.Title,
-            TotalBytes = offer.TotalBytes,
-            State = "offered"
-        });
+        Report(offer, offer.Title, 0, "offered");
 
         return offer;
     }
 
-    public async Task<bool> AcceptAsync(Guid transferId, string? destinationRoot = null, CancellationToken ct = default)
+    public Task<bool> AcceptAsync(Guid transferId, string? destinationRoot = null, CancellationToken ct = default)
     {
         if (!_incoming.TryGetValue(transferId, out var incoming))
-            return false;
+            return Task.FromResult(false);
         if (incoming.Task is not null)
-            return true;
+            return Task.FromResult(true);
 
         var peer = _peers.Find(incoming.Offer.FromNodeId);
         if (peer is null)
-            return false;
+            return Task.FromResult(false);
 
         if (destinationRoot is not null)
             incoming = new IncomingTransfer { Offer = incoming.Offer, DestinationRoot = destinationRoot };
         _incoming[transferId] = incoming;
 
-        var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], ct).ConfigureAwait(false);
-
-        incoming.Task = Task.Run(() => DownloadAsync(incoming), CancellationToken.None);
-        return true;
+        // The hub connect and the answer both leave the UI thread: a slow connect must not
+        // freeze the window, and a sender that never answers fails the transfer.
+        incoming.Task = Task.Run(async () =>
+        {
+            try
+            {
+                var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+                await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], ct).ConfigureAwait(false);
+                await DownloadAsync(incoming).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                Report(incoming.Offer, incoming.Offer.Title, 0, "failed", "Sender did not respond.");
+            }
+        }, CancellationToken.None);
+        return Task.FromResult(true);
     }
 
     public async Task RejectAsync(Guid transferId, CancellationToken ct = default)
@@ -473,45 +482,67 @@ public sealed class FileTransferService : IAsyncDisposable
         if (offset > 0)
             request.Headers.Range = new RangeHeaderValue(offset, null);
 
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-
-        var append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
-        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
-            throw new IOException("Server rejected resume; delete the .part file to restart.");
-        response.EnsureSuccessStatusCode();
-
-        var mode = append ? FileMode.Append : FileMode.Create;
-        if (!append)
-            offset = 0;
-
-        var received = 0L;
-        await using (var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-        await using (var output = new FileStream(partial, mode, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+        try
         {
-            var buffer = new byte[81920];
-            int read;
-            var lastReport = _options.TimeProvider.GetUtcNow();
-            while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // The clock is the injected one, so the timeout fires on the test clock instead of wall time.
+            using var connectTimer = _options.TimeProvider.CreateTimer(_ => connectCts.Cancel(), null,
+                _options.ConnectTimeout, Timeout.InfiniteTimeSpan);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectCts.Token).ConfigureAwait(false);
+            connectTimer.Dispose();
+
+            var append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
+                throw new IOException("Server rejected resume; delete the .part file to restart.");
+            response.EnsureSuccessStatusCode();
+
+            var mode = append ? FileMode.Append : FileMode.Create;
+            if (!append)
+                offset = 0;
+
+            var received = 0L;
+            await using (var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var output = new FileStream(partial, mode, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
-                await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                received += read;
-                if (_options.TimeProvider.GetUtcNow() - lastReport > TimeSpan.FromMilliseconds(200))
+                var buffer = new byte[81920];
+                int read;
+                var lastReport = _options.TimeProvider.GetUtcNow();
+                // A sender that stops answering must fail the transfer instead of hanging it forever.
+                using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                using var stallTimer = _options.TimeProvider.CreateTimer(_ => stall.Cancel(), null,
+                    _options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
+                while ((read = await input.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
                 {
-                    lastReport = _options.TimeProvider.GetUtcNow();
-                    Report(offer, entry.RelativePath, alreadyReceived + offset + received, "downloading");
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    received += read;
+                    stallTimer.Change(_options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
+                    if (_options.TimeProvider.GetUtcNow() - lastReport > TimeSpan.FromMilliseconds(200))
+                    {
+                        lastReport = _options.TimeProvider.GetUtcNow();
+                        Report(offer, entry.RelativePath, alreadyReceived + offset + received, "downloading");
+                    }
                 }
             }
-        }
 
-        var expected = entry.SizeBytes - offset;
-        if (received != expected)
-            throw new IOException($"Incomplete transfer: expected {expected} bytes, got {received}.");
-        return offset + received;
+            var expected = entry.SizeBytes - offset;
+            if (received != expected)
+                throw new IOException($"Incomplete transfer: expected {expected} bytes, got {received}.");
+            return offset + received;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("Sender did not respond.");
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is TimeoutException || ex.HttpRequestError == HttpRequestError.ConnectionError)
+        {
+            throw new TimeoutException("Sender did not respond.");
+        }
     }
 
     private void Report(FileOfferDto offer, string fileName, long transferred, string state,
         string? error = null, string? localPath = null)
     {
+        var isIncoming = _incoming.ContainsKey(offer.TransferId);
         ProgressChanged?.Invoke(this, new TransferProgress
         {
             TransferId = offer.TransferId,
@@ -524,7 +555,63 @@ public sealed class FileTransferService : IAsyncDisposable
             LocalPath = localPath
         });
 
+        if (_store is not null)
+        {
+            _outgoing.TryGetValue(offer.TransferId, out var outgoing);
+            _incoming.TryGetValue(offer.TransferId, out var incoming);
+            if (outgoing is not null || incoming is not null)
+                PersistSnapshot(offer, isIncoming, transferred, state, error, localPath);
+        }
         NotifySender(offer, fileName, transferred, state, error);
+    }
+
+    /// <summary>Keeps the transfer row in SQLite in step with the live progress, for the timeline after a restart.</summary>
+    private void PersistSnapshot(FileOfferDto offer, bool isIncoming, long transferred, string state,
+        string? error, string? localPath)
+    {
+        string peerNodeId;
+        string peerName;
+        if (isIncoming)
+        {
+            peerNodeId = offer.FromNodeId;
+            peerName = offer.FromName;
+        }
+        else
+        {
+            var outgoing = _outgoing.TryGetValue(offer.TransferId, out var o) ? o : null;
+            if (outgoing is null)
+                return;
+            peerNodeId = outgoing.PeerNodeId;
+            peerName = _peers.Find(peerNodeId)?.UserName ?? offer.FromName;
+        }
+        var entry = new TransferRecord
+        {
+            Id = offer.TransferId,
+            LocalNodeId = _identity.NodeId,
+            PeerNodeId = peerNodeId,
+            PeerName = peerName,
+            Title = offer.Title,
+            State = state,
+            Error = error,
+            SavedPath = localPath,
+            BytesTransferred = transferred,
+            TotalBytes = offer.TotalBytes,
+            IsIncoming = isIncoming,
+            TimestampUnixMs = _options.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds()
+        };
+        _ = SaveSnapshotAsync(entry);
+    }
+
+    private async Task SaveSnapshotAsync(TransferRecord entry)
+    {
+        try
+        {
+            await _store!.SaveAsync(entry, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist transfer {TransferId}", entry.Id);
+        }
     }
 
     /// <summary>Tells the offering side what the receiver did with the transfer.</summary>

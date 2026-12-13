@@ -39,7 +39,7 @@ foreach ($Rid in $Rids) {
         -o $Out
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed for $Rid" }
 
-    $Zip = Join-Path $Artifacts "Messenger-$Version-$Rid.zip"
+    $Zip = Join-Path $Artifacts "LanMessenger-$Version-$Rid.zip"
     if (Test-Path $Zip) { Remove-Item -Force $Zip }
     Compress-Archive -Path (Join-Path $Out '*') -DestinationPath $Zip
     Write-Host "  $Zip"

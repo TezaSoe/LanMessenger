@@ -25,6 +25,9 @@ public sealed class MessengerOptions
     /// <summary>How long a connection attempt to a peer may take before it is abandoned as unreachable.</summary>
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long a file download may receive no data before it fails with "Sender did not respond".</summary>
+    public TimeSpan TransferStallTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Clock behind heartbeats, peer expiry, offer expiry and outbox retries; tests supply a fake.</summary>
     public TimeProvider TimeProvider { get; set; } = TimeProvider.System;
 

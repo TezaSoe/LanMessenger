@@ -97,7 +97,7 @@ jobs:
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: Messenger-${{ matrix.rid }}
+          name: LanMessenger-${{ matrix.rid }}
           path: |
             artifacts/*.zip
             artifacts/*.tar.gz

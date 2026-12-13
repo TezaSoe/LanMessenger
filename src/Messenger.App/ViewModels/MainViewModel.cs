@@ -38,6 +38,7 @@ public partial class MainViewModel : ObservableObject
     public AppSettings Settings { get; }
     public IChatService Chat => _chat;
     public ObservableCollection<PeerViewModel> Peers { get; } = [];
+    public ObservableCollection<object> Timeline { get; } = [];
     public ObservableCollection<MessageViewModel> Messages { get; } = [];
     public ObservableCollection<TransferViewModel> Transfers { get; } = [];
 
@@ -75,7 +76,19 @@ public partial class MainViewModel : ObservableObject
     public bool HasConversation => SelectedPeer is not null;
     public bool HasPeers => Peers.Count > 0;
     public bool HasNoPeers => Peers.Count == 0;
-    public bool ShowEmptyConversation => HasConversation && Messages.Count == 0;
+    public bool ShowEmptyConversation => HasConversation && Timeline.Count == 0;
+
+    /// <summary>The peers the next message or file will go to, shown as the To: line.</summary>
+    public string ToLine
+    {
+        get
+        {
+            var ticked = Peers.Where(p => p.IsSelected).Select(p => p.Name).ToList();
+            if (ticked.Count > 0)
+                return "To: " + string.Join(", ", ticked);
+            return SelectedPeer is { } peer ? $"To: {peer.Name}" : "To: (select a peer)";
+        }
+    }
 
     public Task InitializeAsync()
     {
@@ -172,7 +185,11 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ToggleRecipient(PeerViewModel peer) => peer.IsSelected = !peer.IsSelected;
+    private void ToggleRecipient(PeerViewModel peer)
+    {
+        peer.IsSelected = !peer.IsSelected;
+        OnPropertyChanged(nameof(ToLine));
+    }
 
     public async Task SendFilesAsync(IReadOnlyList<string> paths)
     {
@@ -256,13 +273,17 @@ public partial class MainViewModel : ObservableObject
     {
         if (_transferIndex.ContainsKey(offer.TransferId))
             return;
-        var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, incoming: true, _launcher)
+        var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, offer.FromNodeId,
+            incoming: true, DateTimeOffset.Now, _launcher)
         {
             TotalBytes = offer.TotalBytes
         };
         _transferIndex[offer.TransferId] = transfer;
         Transfers.Insert(0, transfer);
         HasTransfers = true;
+        if (SelectedPeer is { } peer && peer.NodeId == offer.FromNodeId)
+            AddTransferToTimeline(transfer);
+        OnPropertyChanged(nameof(ToLine));
         StatusText = $"{offer.FromName} offers “{offer.Title}”";
     });
 
@@ -270,14 +291,16 @@ public partial class MainViewModel : ObservableObject
     {
         if (!_transferIndex.TryGetValue(progress.TransferId, out var transfer))
         {
-            transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName,
-                incoming: progress.State is "downloading" or "cancelled", _launcher)
+            transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName, "",
+                incoming: progress.State is "downloading" or "cancelled", DateTimeOffset.Now, _launcher)
             {
                 TotalBytes = progress.TotalBytes
             };
             _transferIndex[progress.TransferId] = transfer;
             Transfers.Insert(0, transfer);
             HasTransfers = true;
+            if (SelectedPeer is { } current && (current.NodeId == transfer.PeerNodeId || transfer.PeerNodeId == ""))
+                AddTransferToTimeline(transfer);
         }
 
         transfer.TotalBytes = progress.TotalBytes > 0 ? progress.TotalBytes : transfer.TotalBytes;
@@ -297,6 +320,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ConversationTitle));
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));
+        OnPropertyChanged(nameof(ToLine));
         SendCommand.NotifyCanExecuteChanged();
         if (value is not null)
             _ = LoadConversationAsync(value);
@@ -305,12 +329,31 @@ public partial class MainViewModel : ObservableObject
     private async Task LoadConversationAsync(PeerViewModel peer)
     {
         var history = await _chat.GetConversationAsync(peer.NodeId);
+        var transfers = await _chat.GetTransfersAsync(peer.NodeId);
         OnUi(() =>
         {
             Messages.Clear();
             _messageIndex.Clear();
+            Timeline.Clear();
             foreach (var message in history)
                 AddOrUpdateMessage(message);
+            foreach (var record in transfers)
+            {
+                if (_transferIndex.TryGetValue(record.Id, out var live))
+                    AddTransferToTimeline(live);
+                else
+                    AddTransferToTimeline(new TransferViewModel(_chat, record.Id, record.Title, record.PeerName,
+                        record.PeerNodeId, record.IsIncoming,
+                        DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher)
+                    {
+                        TotalBytes = record.TotalBytes,
+                        BytesTransferred = record.BytesTransferred,
+                        State = record.State,
+                        Error = record.Error,
+                        SavedPath = record.SavedPath
+                    });
+            }
+            OnPropertyChanged(nameof(ShowEmptyConversation));
             peer.Unread = 0;
             _ = _chat.MarkIncomingReadAsync(peer.NodeId);
         });
@@ -327,6 +370,37 @@ public partial class MainViewModel : ObservableObject
         var vm = new MessageViewModel(message, _chat);
         _messageIndex[message.Id] = vm;
         Messages.Add(vm);
+        InsertIntoTimeline(vm, message.TimestampUtc);
+    }
+
+    private void AddTransferToTimeline(TransferViewModel transfer)
+    {
+        InsertIntoTimeline(transfer, transfer.Timestamp);
+        if (!_transferIndex.ContainsKey(transfer.TransferId))
+            _transferIndex[transfer.TransferId] = transfer;
+    }
+
+    /// <summary>Keeps the timeline ordered by time; equal timestamps keep insertion order.</summary>
+    private void InsertIntoTimeline(object item, DateTimeOffset timestamp)
+    {
+        var index = Timeline.Count;
+        var itemTime = timestamp.ToLocalTime();
+        for (var i = Timeline.Count - 1; i >= 0; i--)
+        {
+            var otherTime = Timeline[i] switch
+            {
+                MessageViewModel m => m.Model.TimestampUtc.ToLocalTime(),
+                TransferViewModel t => t.Timestamp,
+                _ => DateTimeOffset.MinValue
+            };
+            if (otherTime <= itemTime)
+            {
+                index = i + 1;
+                break;
+            }
+            index = i;
+        }
+        Timeline.Insert(index, item);
     }
 
     private void RefreshPeers()

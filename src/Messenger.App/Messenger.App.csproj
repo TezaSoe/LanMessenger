@@ -6,9 +6,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>Messenger.App</RootNamespace>
-    <AssemblyName>Messenger</AssemblyName>
+    <AssemblyName>LanMessenger</AssemblyName>
     <AssemblyTitle>LAN Messenger</AssemblyTitle>
     <Product>LAN Messenger</Product>
+    <Description>LAN Messenger</Description>
+    <Company>LAN Messenger</Company>
+    <Copyright>Copyright (c) LAN Messenger contributors</Copyright>
     <Version>0.1.0</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>

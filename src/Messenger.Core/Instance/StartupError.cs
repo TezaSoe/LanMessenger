@@ -15,7 +15,9 @@ public static class StartupError
         {
             var number = port is null ? "the hub port" : $"port {port}";
             return $"Another program is already using {number}.\n\n" +
-                   $"Close that program, or choose a different port in {PortSettingHint} and start LAN Messenger again.";
+                   "If the other program is an older LAN Messenger (before single-instance support), " +
+                   "it may still be running in the tray (Windows) or the menu bar (macOS): quit it there.\n\n" +
+                   $"Otherwise close that program, or choose a different port in {PortSettingHint} and start LAN Messenger again.";
         }
 
         return "The messenger could not start.\n\n" + exception.Message +

@@ -11,29 +11,37 @@ public partial class TransferViewModel : ObservableObject
     private readonly IChatService _chat;
     private readonly IFileLauncher _launcher;
 
-    public TransferViewModel(IChatService chat, Guid transferId, string title, string peerName, bool incoming,
-        IFileLauncher? launcher = null)
+    public TransferViewModel(IChatService chat, Guid transferId, string title, string peerName, string peerNodeId,
+        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
         TransferId = transferId;
         Title = title;
         PeerName = peerName;
+        PeerNodeId = peerNodeId;
         IsIncoming = incoming;
+        Timestamp = timestamp;
         _state = incoming ? "offered" : "offered";
     }
 
     public Guid TransferId { get; }
     public string Title { get; }
     public string PeerName { get; }
+    public string PeerNodeId { get; }
     public bool IsIncoming { get; }
+    public DateTimeOffset Timestamp { get; }
+
+    [ObservableProperty]
+    private Avalonia.Media.IImage? _thumbnail;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StateLabel))]
     [NotifyPropertyChangedFor(nameof(IsOfferPending))]
     [NotifyPropertyChangedFor(nameof(CanCancel))]
     [NotifyPropertyChangedFor(nameof(CanResume))]
-    [NotifyPropertyChangedFor(nameof(CanOpenSavedPath))]
+    [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
+    [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
     private string _state;
 
     [ObservableProperty]
@@ -51,8 +59,31 @@ public partial class TransferViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSavedPath))]
-    [NotifyPropertyChangedFor(nameof(CanOpenSavedPath))]
+    [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
+    [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
     private string? _savedPath;
+
+    partial void OnSavedPathChanged(string? value) => LoadThumbnail(value);
+
+    /// <summary>Small image preview for picture transfers; decoded off the UI thread.</summary>
+    private async void LoadThumbnail(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            return;
+        if (!new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
+            return;
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path);
+            var bitmap = await Task.Run(() =>
+            {
+                using var stream = new MemoryStream(bytes);
+                return Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 160);
+            });
+            Thumbnail = bitmap;
+        }
+        catch { /* a broken image keeps the plain file row */ }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
@@ -60,7 +91,8 @@ public partial class TransferViewModel : ObservableObject
 
     public bool HasError => !string.IsNullOrEmpty(Error);
     public bool HasSavedPath => !string.IsNullOrEmpty(SavedPath);
-    public bool CanOpenSavedPath => IsIncoming && State == "completed" && HasSavedPath;
+    public bool CanShowInFolder => IsIncoming && State == "completed" && HasSavedPath && File.Exists(SavedPath);
+    public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !File.Exists(SavedPath);
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
     public bool IsOfferPending => IsIncoming && State == "offered";
     public bool CanCancel => IsIncoming && State is "offered" or "downloading";
@@ -83,13 +115,6 @@ public partial class TransferViewModel : ObservableObject
         : "";
 
     [RelayCommand]
-    private void OpenSavedPath()
-    {
-        if (HasSavedPath)
-            _launcher.Open(SavedPath!);
-    }
-
-    [RelayCommand]
     private void ShowSavedPathInFolder()
     {
         if (HasSavedPath)
@@ -100,7 +125,9 @@ public partial class TransferViewModel : ObservableObject
     private async Task AcceptAsync()
     {
         State = "downloading";
-        await _chat.AcceptFileOfferAsync(TransferId);
+        // The hub connect and the answer run off the UI thread: an unreachable or slow sender must
+        // not freeze the window while the transfer starts. Only the state update above touches the UI.
+        await Task.Run(() => _chat.AcceptFileOfferAsync(TransferId));
     }
 
     [RelayCommand]

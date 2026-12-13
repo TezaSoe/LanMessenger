@@ -323,4 +323,17 @@ public class UnitTests
         Assert.True(StartupError.IsAddressInUse(new InvalidOperationException("outer", socket)));
         Assert.False(StartupError.IsAddressInUse(new InvalidOperationException("boom")));
     }
+
+    [Fact]
+    public void Port_in_use_error_suggests_quitting_an_older_lan_messenger()
+    {
+        // When port 2426 is taken, the message should point at an old version that has no
+        // single-instance guard and may still sit in the tray (Windows) or menu bar (macOS).
+        var text = StartupError.Describe(
+            new IOException("Failed to bind to address http://[::]:2426: address already in use."), 2426);
+
+        Assert.Contains("older LAN Messenger", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("single-instance", text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("quit", text, StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -86,3 +86,9 @@ dotnet test  Messenger.slnx
 The original application is preserved under `legacy/` and in the git history before the
 `Revive as cross-platform LAN messenger` commit; `git checkout legacy/Messenger.sln` restores
 the old solution layout.
+
+## Roadmap
+
+- Shipped: transfers appear as items in the per-peer conversation timeline (persisted in SQLite,
+  `Transfers` table), with image thumbnails and a To: recipient line. Message editing later needs
+  only an `EditedUtc` column — the message model already carries a `State`.

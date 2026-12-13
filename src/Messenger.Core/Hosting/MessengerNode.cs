@@ -20,12 +20,14 @@ namespace Messenger.Core.Hosting;
 public sealed class MessengerNode : IAsyncDisposable, IChatService
 {
     private readonly WebApplication _app;
+    private readonly ITransferStore? _transferStore;
     private bool _stopped;
 
     private MessengerNode(WebApplication app, MessengerOptions options, PeerInfo self,
         PeerRegistry peers, NodeEvents events, HubConnectionPool connections,
         LanKeyAuthenticator authenticator, ISettingsStore settingsStore, AppSettings settings,
-        MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery)
+        MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery,
+        ITransferStore? transferStore = null)
     {
         _app = app;
         Options = options;
@@ -39,6 +41,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Messaging = messaging;
         Transfers = transfers;
         Discovery = discovery;
+        _transferStore = transferStore;
 
         peers.Changed += (_, change) => PeerChanged?.Invoke(this, change);
         messaging.MessageReceived += (_, message) => MessageReceived?.Invoke(this, message);
@@ -127,6 +130,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
             builder.Services.AddSingleton<IMessageStore, EfMessageStore>();
         else
             builder.Services.AddSingleton(messageStore);
+        builder.Services.AddSingleton<ITransferStore, EfTransferStore>();
         builder.Services.AddSingleton<HubConnectionPool>();
         builder.Services.AddSingleton<MessageService>();
         builder.Services.AddSingleton<FileTransferService>();
@@ -152,7 +156,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         var transfers = app.Services.GetRequiredService<FileTransferService>();
         var discovery = app.Services.GetRequiredService<UdpDiscoveryService>();
         var node = new MessengerNode(app, options, self, peers, events, pool, authenticator,
-            store, stored, messaging, transfers, discovery);
+            store, stored, messaging, transfers, discovery,
+            app.Services.GetService<ITransferStore>());
 
         messaging.Start();
         transfers.Start();
@@ -172,6 +177,14 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
 
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Messaging.GetConversationAsync(peerNodeId, ct);
+
+    /// <summary>Persisted transfers for a peer's timeline, oldest first.</summary>
+    public async Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default)
+    {
+        if (_transferStore is null)
+            return [];
+        return await _transferStore.GetForPeerAsync(peerNodeId, ct: ct).ConfigureAwait(false);
+    }
 
     public Task RetryPendingAsync(CancellationToken ct = default) => Messaging.RetryPendingAsync(ct);
 

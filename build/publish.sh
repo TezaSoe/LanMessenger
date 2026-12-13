@@ -43,7 +43,7 @@ publish() {
 }
 
 package_windows() {
-    local rid=$1 out="$WORK/$rid" zip="$ARTIFACTS/Messenger-$VERSION-$rid.zip"
+    local rid=$1 out="$WORK/$rid" zip="$ARTIFACTS/LanMessenger-$VERSION-$rid.zip"
     rm -f "$zip"
     (cd "$out" && zip -qr "$zip" .)
     echo "  $zip"
@@ -53,15 +53,15 @@ package_linux() {
     local rid=$1 out="$WORK/$rid"
     local stage
     stage="$(mktemp -d)"
-    local pkg="$stage/Messenger-$VERSION-$rid"
+    local pkg="$stage/LanMessenger-$VERSION-$rid"
     mkdir -p "$pkg"
     cp -r "$out"/. "$pkg"/
-    cp "$ROOT/build/linux/messenger.desktop" "$pkg/Messenger.desktop"
+    cp "$ROOT/build/linux/messenger.desktop" "$pkg/LanMessenger.desktop"
     cp "$ICON_PNG" "$pkg/messenger.png"
-    chmod +x "$pkg/Messenger"
-    local tar="$ARTIFACTS/Messenger-$VERSION-$rid.tar.gz"
+    chmod +x "$pkg/LanMessenger"
+    local tar="$ARTIFACTS/LanMessenger-$VERSION-$rid.tar.gz"
     rm -f "$tar"
-    tar -czf "$tar" -C "$stage" "Messenger-$VERSION-$rid"
+    tar -czf "$tar" -C "$stage" "LanMessenger-$VERSION-$rid"
     rm -rf "$stage"
     echo "  $tar"
 }
@@ -74,7 +74,7 @@ package_macos() {
 
     if [ "$(uname -s)" != "Darwin" ]; then
         echo "  ! not on macOS: zipping $rid without a .app bundle" >&2
-        local plain="$ARTIFACTS/Messenger-$VERSION-$rid.tar.gz"
+        local plain="$ARTIFACTS/LanMessenger-$VERSION-$rid.tar.gz"
         rm -f "$plain"
         tar -czf "$plain" -C "$out" .
         rm -rf "$stage"
@@ -84,21 +84,21 @@ package_macos() {
 
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp -r "$out"/. "$app/Contents/MacOS"/
-    chmod +x "$app/Contents/MacOS/Messenger"
+    chmod +x "$app/Contents/MacOS/LanMessenger"
     sed "s/__VERSION__/$VERSION/g" "$ROOT/build/macos/Info.plist" > "$app/Contents/Info.plist"
 
-    local iconset="$stage/Messenger.iconset"
+    local iconset="$stage/LanMessenger.iconset"
     mkdir -p "$iconset"
     for size in 16 32 64 128 256 512; do
         sips -z "$size" "$size" "$ICON_PNG" --out "$iconset/icon_${size}x${size}.png" >/dev/null
         sips -z "$((size * 2))" "$((size * 2))" "$ICON_PNG" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
-    iconutil -c icns "$iconset" -o "$app/Contents/Resources/Messenger.icns"
+    iconutil -c icns "$iconset" -o "$app/Contents/Resources/LanMessenger.icns"
 
     # Ad-hoc signature: enough for the app to run, not notarised for Gatekeeper.
     codesign --force --deep --sign - "$app" >/dev/null 2>&1 || echo "  ! ad-hoc codesign failed" >&2
 
-    local zip="$ARTIFACTS/Messenger-$VERSION-$rid.zip"
+    local zip="$ARTIFACTS/LanMessenger-$VERSION-$rid.zip"
     rm -f "$zip"
     ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
     rm -rf "$stage"

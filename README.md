@@ -69,8 +69,8 @@ What each package contains:
 
 | Runtime | Artifact | Notes |
 | --- | --- | --- |
-| `win-x64`, `win-arm64` | `Messenger-<version>-<rid>.zip` | `Messenger.exe`, no runtime install needed |
-| `linux-x64` | `Messenger-<version>-linux-x64.tar.gz` | `Messenger` binary, `Messenger.desktop`, `messenger.png` |
+| `win-x64`, `win-arm64` | `LanMessenger-<version>-<rid>.zip` | `LanMessenger.exe`, no runtime install needed |
+| `linux-x64` | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger` binary, `LanMessenger.desktop`, `messenger.png` |
 | `osx-x64`, `osx-arm64` | `Messenger-<version>-<rid>.zip` | `LAN Messenger.app` with `Info.plist` and an `.icns` icon |
 
 macOS bundles are built only on macOS (`sips`, `iconutil`, `codesign`); elsewhere those RIDs are

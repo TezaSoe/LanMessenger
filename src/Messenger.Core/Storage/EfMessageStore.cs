@@ -18,6 +18,7 @@ public sealed class MessageRecord
 public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> options) : DbContext(options)
 {
     public DbSet<MessageRecord> Messages => Set<MessageRecord>();
+    public DbSet<TransferRecord> Transfers => Set<TransferRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -32,6 +33,18 @@ public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> opti
             entity.Property(m => m.State).HasConversion<int>();
             entity.HasIndex(m => new { m.LocalNodeId, m.PeerNodeId, m.TimestampUnixMs });
             entity.HasIndex(m => m.State);
+        });
+
+        modelBuilder.Entity<TransferRecord>(entity =>
+        {
+            entity.ToTable("Transfers");
+            entity.HasKey(t => t.Id);
+            entity.Property(t => t.LocalNodeId).HasMaxLength(64).IsRequired();
+            entity.Property(t => t.PeerNodeId).HasMaxLength(64).IsRequired();
+            entity.Property(t => t.PeerName).HasMaxLength(256);
+            entity.Property(t => t.Title).IsRequired();
+            entity.Property(t => t.State).HasMaxLength(32);
+            entity.HasIndex(t => new { t.PeerNodeId, t.TimestampUnixMs });
         });
     }
 }

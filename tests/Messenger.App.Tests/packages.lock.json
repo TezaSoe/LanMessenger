@@ -553,7 +553,7 @@
           "xunit.v3.runner.common": "[3.2.2]"
         }
       },
-      "Messenger": {
+      "LanMessenger": {
         "type": "Project",
         "dependencies": {
           "Avalonia": "[12.2.1, )",

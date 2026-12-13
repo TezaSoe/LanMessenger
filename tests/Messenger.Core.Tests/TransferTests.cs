@@ -504,4 +504,29 @@ public class TransferTests
 
         Assert.Equal(Path.GetFullPath(senderFolder), done.LocalPath);
     }
+
+    [Fact]
+    public async Task Receiver_fails_fast_when_sender_stops_answering()
+    {
+        // The sender's hub is stopped right after the offer arrives, so the receiver's connect
+        // is refused immediately: the transfer must fail with a reason, never hang at 0 B.
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "stall.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var failed = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "failed")
+                failed.TrySetResult(p);
+        };
+
+        await a.StopAsync();
+        Assert.True(await b.Transfers.AcceptAsync(offer.TransferId));
+        var result = await failed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains("did not respond", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
 }

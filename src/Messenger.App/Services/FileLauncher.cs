@@ -1,16 +1,13 @@
 namespace Messenger.App.Services;
 
-/// <summary>Hands a saved path to the desktop: open it, or reveal it in the file manager.</summary>
+/// <summary>Hands a saved path to the file manager. A received file is never launched by the app.</summary>
 public interface IFileLauncher
 {
-    void Open(string path);
     void ShowInFolder(string path);
 }
 
 public sealed class PlatformFileLauncher : IFileLauncher
 {
-    public void Open(string path) => Start(path);
-
     public void ShowInFolder(string path)
     {
         var folder = Directory.Exists(path) ? path : Path.GetDirectoryName(path);

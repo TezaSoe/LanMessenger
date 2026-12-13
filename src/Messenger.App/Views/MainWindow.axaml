@@ -6,7 +6,7 @@
         Title="LAN Messenger"
         Width="1020" Height="720"
         MinWidth="820" MinHeight="560"
-        Icon="avares://Messenger/Assets/app.ico"
+        Icon="avares://LanMessenger/Assets/app.ico"
         DragDrop.AllowDrop="True"
         DragDrop.DragOver="OnDragOver"
         DragDrop.Drop="OnDrop"
@@ -108,9 +108,9 @@
         </Border>
 
         <Grid Grid.Row="1">
-          <ListBox x:Name="MessageList" ItemsSource="{Binding Messages}" Margin="8"
+          <ListBox x:Name="MessageList" ItemsSource="{Binding Timeline}" Margin="8"
                    Background="Transparent">
-            <ListBox.ItemTemplate>
+            <ListBox.DataTemplates>
               <DataTemplate x:DataType="vm:MessageViewModel">
                 <Border Margin="4" Padding="10" CornerRadius="8"
                         Background="{DynamicResource SystemControlBackgroundListLowBrush}">
@@ -130,7 +130,43 @@
                   </StackPanel>
                 </Border>
               </DataTemplate>
-            </ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:TransferViewModel">
+                <Border Classes="card" Margin="4,4" Padding="10" CornerRadius="8"
+                        Background="{DynamicResource SystemControlBackgroundListLowBrush}">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding PeerName}" FontWeight="SemiBold"/>
+                        <TextBlock Text="·" Opacity="0.4"/>
+                        <TextBlock Text="{Binding Title}"/>
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Text="{Binding StateLabel}" FontSize="11" Opacity="0.65"/>
+                    </Grid>
+                    <Image Source="{Binding Thumbnail}" MaxHeight="120" HorizontalAlignment="Left"
+                           IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" Height="6"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="{Binding SizeLabel}" FontSize="11" Opacity="0.6"/>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <Button Content="Accept" IsVisible="{Binding IsOfferPending}"
+                                Command="{Binding AcceptCommand}" Classes="primary" Padding="10,4"/>
+                        <Button Content="Reject" IsVisible="{Binding IsOfferPending}"
+                                Command="{Binding RejectCommand}" Padding="10,4"/>
+                        <Button Content="Cancel" IsVisible="{Binding CanCancel}"
+                                Command="{Binding CancelCommand}" Padding="10,4"/>
+                      </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanShowInFolder}">
+                      <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,4"/>
+                    </StackPanel>
+                    <TextBlock Text="File not found" IsVisible="{Binding SavedFileMissing}" FontSize="11"
+                               Foreground="{DynamicResource SystemErrorTextColor}"/>
+                    <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
+                               Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ListBox.DataTemplates>
           </ListBox>
           <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
                      IsVisible="{Binding !HasConversation}" Opacity="0.5"
@@ -141,59 +177,17 @@
         </Grid>
 
         <Border Grid.Row="2" Padding="12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox Grid.Column="0" Text="{Binding ComposeText}" Watermark="Write a message…"
-                     AcceptsReturn="True" Height="76" TextWrapping="Wrap"
-                     VerticalContentAlignment="Top"/>
-            <Button Grid.Column="1" Content="Send" Classes="primary" Width="90"
-                    Command="{Binding SendCommand}" VerticalAlignment="Stretch"/>
-          </Grid>
+          <StackPanel Spacing="4">
+            <TextBlock Text="{Binding ToLine}" FontSize="11" Opacity="0.7"/>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Grid.Column="0" Text="{Binding ComposeText}" Watermark="Write a message…"
+                       AcceptsReturn="True" Height="76" TextWrapping="Wrap"
+                       VerticalContentAlignment="Top"/>
+              <Button Grid.Column="1" Content="Send" Classes="primary" Width="90"
+                      Command="{Binding SendCommand}" VerticalAlignment="Stretch"/>
+            </Grid>
+          </StackPanel>
         </Border>
-
-        <Expander Grid.Row="3" Header="Transfers" IsExpanded="{Binding HasTransfers}" Margin="12,0,12,10">
-          <ScrollViewer MaxHeight="190" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Transfers}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:TransferViewModel">
-                  <Border Classes="card" Margin="0,4">
-                    <StackPanel Spacing="6">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <TextBlock Text="{Binding PeerName}" FontWeight="SemiBold"/>
-                          <TextBlock Text="·" Opacity="0.4"/>
-                          <TextBlock Text="{Binding Title}"/>
-                        </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{Binding StateLabel}" FontSize="11" Opacity="0.65"/>
-                      </Grid>
-                      <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" Height="6"/>
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="{Binding SizeLabel}" FontSize="11" Opacity="0.6"/>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                          <Button Content="Accept" IsVisible="{Binding IsOfferPending}"
-                                  Command="{Binding AcceptCommand}" Classes="primary" Padding="10,4"/>
-                          <Button Content="Reject" IsVisible="{Binding IsOfferPending}"
-                                  Command="{Binding RejectCommand}" Padding="10,4"/>
-                          <Button Content="Cancel" IsVisible="{Binding CanCancel}"
-                                  Command="{Binding CancelCommand}" Padding="10,4"/>
-                          <Button Content="Resume" IsVisible="{Binding CanResume}"
-                                  Command="{Binding ResumeCommand}" Padding="10,4"/>
-                        </StackPanel>
-                      </Grid>
-                      <TextBlock Text="{Binding SavedPath}" IsVisible="{Binding HasSavedPath}" FontSize="11"
-                                 Opacity="0.6" TextTrimming="CharacterEllipsis"/>
-                      <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
-                                 Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
-                      <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanOpenSavedPath}">
-                        <Button Content="Open" Command="{Binding OpenSavedPathCommand}" Padding="10,4"/>
-                        <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,4"/>
-                      </StackPanel>
-                    </StackPanel>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </Expander>
       </Grid>
     </Grid>
   </DockPanel>

@@ -46,19 +46,71 @@ public sealed class StorageTests : IDisposable
         var factory = CreateFactory();
         await using (var db = await factory.CreateDbContextAsync())
         {
-            Assert.Contains("20261213020924_InitialCreate", await db.Database.GetPendingMigrationsAsync());
+            var pending = await db.Database.GetPendingMigrationsAsync();
+            Assert.Contains("20261213020924_InitialCreate", pending);
             await db.Database.MigrateAsync();
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
             Assert.Contains("20261213020924_InitialCreate", await db.Database.GetAppliedMigrationsAsync());
             Assert.Equal(0, await db.Messages.CountAsync());
+            Assert.Equal(0, await db.Transfers.CountAsync());
         }
 
         var reopened = CreateFactory();
         await using (var db = await reopened.CreateDbContextAsync())
         {
             await db.Database.MigrateAsync();
-            Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+            var applied = await db.Database.GetAppliedMigrationsAsync();
+            Assert.Equal(2, applied.Count());
         }
+    }
+
+    [Fact]
+    public async Task Transfers_roundtrip_upsert_and_filter_by_peer()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+
+        var store = new EfTransferStore(factory);
+        var id = Guid.NewGuid();
+        await store.SaveAsync(new TransferRecord
+        {
+            Id = id, LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+            Title = "notes.txt", State = "downloading", BytesTransferred = 10, TotalBytes = 100,
+            IsIncoming = true, TimestampUnixMs = 1000
+        });
+        await store.SaveAsync(new TransferRecord
+        {
+            Id = Guid.NewGuid(), LocalNodeId = "local", PeerNodeId = "bob", PeerName = "Bob",
+            Title = "docs", State = "completed", BytesTransferred = 5, TotalBytes = 5,
+            IsIncoming = false, TimestampUnixMs = 2000
+        });
+
+        // Update in place: same id becomes completed with a saved path.
+        await store.SaveAsync(new TransferRecord
+        {
+            Id = id, LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+            Title = "notes.txt", State = "completed", BytesTransferred = 100, TotalBytes = 100,
+            IsIncoming = true, TimestampUnixMs = 1000
+        });
+
+        var alice = await store.GetForPeerAsync("alice");
+        var bob = await store.GetForPeerAsync("bob");
+        Assert.Single(alice);
+        Assert.Equal("completed", alice[0].State);
+        Assert.Equal(100, alice[0].BytesTransferred);
+        Assert.Single(bob);
+
+        // Two rows for alice: newest first is oldest-to-newest for the timeline.
+        await store.SaveAsync(new TransferRecord
+        {
+            Id = Guid.NewGuid(), LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+            Title = "second.bin", State = "offered", BytesTransferred = 0, TotalBytes = 1,
+            IsIncoming = true, TimestampUnixMs = 3000
+        });
+        var ordered = await store.GetForPeerAsync("alice");
+        Assert.Equal(2, ordered.Count);
+        Assert.True(ordered[0].TimestampUnixMs <= ordered[1].TimestampUnixMs);
     }
 
     [Fact]

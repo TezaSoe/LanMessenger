@@ -93,6 +93,8 @@ public partial class App : Application
             window.DataContext = viewModel;
             window.AttachViewModel(viewModel);
             SetupTray(window, desktop, settings.MinimizeToTray);
+            if (desktop is IActivatableLifetime activatable)
+                activatable.Activated += (_, e) => HandleActivation(e.Kind, window);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             window.Show();
@@ -171,6 +173,16 @@ public partial class App : Application
         return new InstanceReply(true, AppVersion(), ProcessId: Environment.ProcessId);
     }
 
+    /// <summary>
+    /// macOS reopens the running app on a Dock or Finder click instead of starting a second
+    /// process; route that through the same show path as the "Show it" reply.
+    /// </summary>
+    public static void HandleActivation(ActivationKind kind, MainWindow window)
+    {
+        if (kind == ActivationKind.Reopen)
+            ShowWindow(window);
+    }
+
     private static void ShowWindow(MainWindow window)
     {
         window.Show();
@@ -184,7 +196,7 @@ public partial class App : Application
             return;
         try
         {
-            var iconUri = new Uri("avares://Messenger/Assets/app.ico");
+            var iconUri = new Uri("avares://LanMessenger/Assets/app.ico");
             var icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(iconUri));
             var menu = new NativeMenu();
             var show = new NativeMenuItem("Show Messenger");

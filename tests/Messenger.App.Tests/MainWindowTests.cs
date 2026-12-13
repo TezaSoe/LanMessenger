@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Messenger.App.Views;
+using System.Reflection;
 using Xunit;
 
 namespace Messenger.App.Tests;
@@ -57,7 +58,7 @@ public class MainWindowTests
     public void Transfer_progress_updates_the_size_label_and_the_bar()
     {
         var transfer = new Messenger.App.ViewModels.TransferViewModel(
-            new FakeChat(), Guid.NewGuid(), "Screenshot.png", "Alice", incoming: true)
+            new FakeChat(), Guid.NewGuid(), "Screenshot.png", "Alice", "peer-1", true, DateTimeOffset.Now)
         {
             TotalBytes = 964_400
         };
@@ -76,44 +77,116 @@ public class MainWindowTests
     public void Completed_received_transfer_offers_the_saved_path()
     {
         var launcher = new RecordingLauncher();
+        var path = Path.Combine(Path.GetTempPath(), "lanmessenger-tests", "notes.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "test");
+        try
+        {
+            var transfer = new Messenger.App.ViewModels.TransferViewModel(
+                new FakeChat(), Guid.NewGuid(), "notes.txt", "Alice", "peer-1", true, DateTimeOffset.Now, launcher)
+            {
+                TotalBytes = 1024,
+                BytesTransferred = 1024,
+                State = "completed",
+                SavedPath = path
+            };
+
+            Assert.True(transfer.CanShowInFolder);
+
+            transfer.ShowSavedPathInFolderCommand.Execute(null);
+            Assert.Equal(transfer.SavedPath, launcher.Revealed);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Moved_saved_file_shows_file_not_found_instead_of_show_in_folder()
+    {
         var transfer = new Messenger.App.ViewModels.TransferViewModel(
-            new FakeChat(), Guid.NewGuid(), "notes.txt", "Alice", incoming: true, launcher)
+            new FakeChat(), Guid.NewGuid(), "notes.txt", "Alice", "peer-1", true, DateTimeOffset.Now)
         {
             TotalBytes = 1024,
             BytesTransferred = 1024,
             State = "completed",
-            SavedPath = "/home/alice/Downloads/LanMessenger/Alice/notes.txt"
+            SavedPath = "/nonexistent/lanmessenger/notes.txt"
         };
 
-        Assert.True(transfer.CanOpenSavedPath);
-        Assert.Contains("/Downloads/LanMessenger/Alice/notes.txt", transfer.SavedPath);
+        Assert.False(transfer.CanShowInFolder);
+        Assert.True(transfer.SavedFileMissing);
+    }
 
-        transfer.OpenSavedPathCommand.Execute(null);
-        transfer.ShowSavedPathInFolderCommand.Execute(null);
-        Assert.Equal(transfer.SavedPath, launcher.Opened);
-        Assert.Equal(transfer.SavedPath, launcher.Revealed);
+    [Fact]
+    public void ToLine_lists_ticked_peers_then_the_selection()
+    {
+        var vm = new Messenger.App.ViewModels.MainViewModel(new FakeChat(), new Messenger.Core.AppSettings());
+
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+
+        var bob = new Messenger.App.ViewModels.PeerViewModel(new Messenger.Core.Models.PeerInfo
+        {
+            NodeId = "bob", UserName = "Bob", HostName = "bob-host"
+        });
+        vm.Peers.Add(bob);
+        vm.ToggleRecipientCommand.Execute(bob);
+        Assert.Equal("To: Bob", vm.ToLine);
     }
 
     [Fact]
     public void Sender_side_completed_transfer_has_no_open_action()
     {
         var transfer = new Messenger.App.ViewModels.TransferViewModel(
-            new FakeChat(), Guid.NewGuid(), "notes.txt", "Bob", incoming: false)
+            new FakeChat(), Guid.NewGuid(), "notes.txt", "Bob", "peer-1", false, DateTimeOffset.Now)
         {
             TotalBytes = 1024,
             State = "completed",
             SavedPath = null
         };
 
-        Assert.False(transfer.CanOpenSavedPath);
+        Assert.False(transfer.CanShowInFolder);
+    }
+
+    [AvaloniaFact]
+    public void Reopen_activation_brings_the_hidden_main_window_back()
+    {
+        // macOS activates the running app instead of starting a second process, so the app must
+        // handle its own activation and route it through the same show path as the "Show it" reply.
+        var window = new MainWindow();
+        window.Show();
+        window.Hide();
+        Assert.False(window.IsVisible);
+
+        var handle = typeof(App).GetMethod("HandleActivation",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(handle);
+        handle!.Invoke(null, [Avalonia.Controls.ApplicationLifetimes.ActivationKind.Reopen, window]);
+
+        Assert.True(window.IsVisible);
+    }
+
+    [Fact]
+    public void Executable_is_named_LanMessenger_with_windows_file_metadata()
+    {
+        var assembly = typeof(App).Assembly;
+
+        Assert.Equal("LanMessenger", assembly.GetName().Name);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyProductAttribute>()?.Product);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyTitleAttribute>()?.Title);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyDescriptionAttribute>()?.Description);
+        Assert.False(string.IsNullOrWhiteSpace(
+            assembly.GetCustomAttribute<System.Reflection.AssemblyCopyrightAttribute>()?.Copyright));
+        Assert.NotNull(assembly.GetName().Version);
     }
 
     private sealed class RecordingLauncher : Messenger.App.Services.IFileLauncher
     {
-        public string? Opened { get; private set; }
         public string? Revealed { get; private set; }
 
-        public void Open(string path) => Opened = path;
         public void ShowInFolder(string path) => Revealed = path;
     }
 
@@ -138,6 +211,10 @@ public class MainWindowTests
         public Task<IReadOnlyList<Messenger.Core.Models.ChatMessage>> GetConversationAsync(
             string peerNodeId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<Messenger.Core.Models.ChatMessage>>([]);
+
+        public Task<IReadOnlyList<Messenger.Core.Storage.TransferRecord>> GetTransfersAsync(
+            string peerNodeId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<Messenger.Core.Storage.TransferRecord>>([]);
 
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);

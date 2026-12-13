@@ -1,6 +1,7 @@
 using Messenger.Core.Hubs;
 using Messenger.Core.Models;
 using Messenger.Core.Peers;
+using Messenger.Core.Storage;
 
 namespace Messenger.Core.Hosting;
 
@@ -19,6 +20,7 @@ public interface IChatService
 
     Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default);
+    Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default);
     Task RetryPendingAsync(CancellationToken ct = default);
     Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default);
     Task RefreshPeersAsync(CancellationToken ct = default);
