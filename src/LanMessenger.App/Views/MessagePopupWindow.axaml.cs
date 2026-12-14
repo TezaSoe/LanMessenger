@@ -1,38 +1,47 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Interactivity;
-using LanMessenger.Core.Models;
+using LanMessenger.App.ViewModels;
 
 namespace LanMessenger.App.Views;
 
+/// <summary>
+/// The one "New messages" popup. It is a thin view over <see cref="NewMessagesViewModel"/>: the view
+/// model owns the rows, Open and Dismiss, and the window closes itself when the last row goes.
+/// It never opens a conversation itself — the main window handles that on OpenRequested.
+/// </summary>
 public partial class MessagePopupWindow : Window
 {
+    private readonly NewMessagesViewModel _model;
     private readonly Window _owner;
 
-    public MessagePopupWindow(ChatMessage message, Window owner)
+    public MessagePopupWindow(NewMessagesViewModel model, Window owner)
     {
         InitializeComponent();
+        _model = model;
         _owner = owner;
-        FromText.Text = message.PeerName;
-        BodyText.Text = message.Text;
-        Opened += (_, _) =>
-        {
-            var screen = Screens.ScreenFromWindow(owner) ?? Screens.Primary;
-            if (screen is null)
-                return;
-            Position = new PixelPoint(
-                screen.WorkingArea.Right - (int)Width - 24,
-                screen.WorkingArea.Bottom - (int)Bounds.Height - 24);
-        };
+        DataContext = model;
+
+        model.Rows.CollectionChanged += OnRowsChanged;
+        Closed += (_, _) => model.Rows.CollectionChanged -= OnRowsChanged;
+        Opened += (_, _) => Place();
+        SizeChanged += (_, _) => Place();
     }
 
-    private void OnOpenClick(object? sender, RoutedEventArgs e)
+    private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        _owner.Show();
-        _owner.WindowState = WindowState.Normal;
-        _owner.Activate();
-        Close();
+        if (_model.Rows.Count == 0)
+            Close();
     }
 
-    private void OnDismissClick(object? sender, RoutedEventArgs e) => Close();
+    /// <summary>Keeps the popup in the bottom-right corner as rows come and go.</summary>
+    private void Place()
+    {
+        var screen = Screens.ScreenFromWindow(_owner) ?? Screens.Primary;
+        if (screen is null)
+            return;
+        Position = new PixelPoint(
+            screen.WorkingArea.Right - (int)Width - 24,
+            screen.WorkingArea.Bottom - (int)Bounds.Height - 24);
+    }
 }

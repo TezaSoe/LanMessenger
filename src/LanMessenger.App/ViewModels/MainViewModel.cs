@@ -30,6 +30,7 @@ public partial class MainViewModel : ObservableObject
         _chat.MessageStateChanged += OnMessageStateChanged;
         _chat.FileOfferReceived += OnFileOfferReceived;
         _chat.TransferProgressChanged += OnTransferProgressChanged;
+        NewMessages.OpenRequested += (_, nodeId) => OpenConversation(nodeId);
 
         Messages.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowEmptyConversation));
         Peers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoPeers));
@@ -43,6 +44,9 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<TransferViewModel> Transfers { get; } = [];
 
     public event EventHandler<ChatMessage>? IncomingMessage;
+
+    /// <summary>The single "New messages" popup; empty means no popup is shown.</summary>
+    public NewMessagesViewModel NewMessages { get; } = new();
 
     /// <summary>
     /// True while the main window is the focused window. Read receipts depend on it: a message is
@@ -62,6 +66,26 @@ public partial class MainViewModel : ObservableObject
     public void MarkConversationRead()
     {
         if (!IsWindowActive || SelectedPeer is not { } peer)
+            return;
+        peer.Unread = 0;
+        NewMessages.Remove(peer.NodeId);
+        _ = _chat.MarkIncomingReadAsync(peer.NodeId);
+    }
+
+    /// <summary>
+    /// Opens a sender's conversation from the popup. Open means the user is looking at it now, so the
+    /// conversation is selected, its row goes, and — while the window has not gained focus yet — it is
+    /// marked read here. Selecting it already marks it read once the window is active.
+    /// </summary>
+    public void OpenConversation(string nodeId)
+    {
+        if (!_peerIndex.TryGetValue(nodeId, out var peer))
+            return;
+        var wasActive = IsWindowActive;
+        if (SelectedPeer != peer)
+            SelectedPeer = peer;
+        NewMessages.Remove(peer.NodeId);
+        if (wasActive)
             return;
         peer.Unread = 0;
         _ = _chat.MarkIncomingReadAsync(peer.NodeId);
@@ -285,6 +309,15 @@ public partial class MainViewModel : ObservableObject
         else if (_peerIndex.TryGetValue(message.PeerNodeId, out var peerVm))
         {
             peerVm.Unread++;
+        }
+
+        // Suppressed only when the sender's conversation is on screen in the focused window: that
+        // message is already read and there is nothing to announce. Otherwise the single popup gets a
+        // row for the sender, refreshed and moved to the top.
+        if (!(isCurrent && IsWindowActive) && _chat.Settings.ShowMessagePopups &&
+            _peerIndex.TryGetValue(message.PeerNodeId, out var sender))
+        {
+            NewMessages.Show(sender.NodeId, sender.Name, message.Text, sender.Unread);
         }
 
         IncomingMessage?.Invoke(this, message);

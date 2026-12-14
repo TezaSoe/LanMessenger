@@ -25,6 +25,7 @@ public partial class App : Application
     private IDisposable? _activationSubscription;
     private bool _trayAvailable;
     private TrayIcon? _tray;
+    private MessagePopupWindow? _popup;
     private bool _shutdownStarted;
     private bool _shutdownComplete;
 
@@ -92,7 +93,8 @@ public partial class App : Application
             _node = node;
 
             var viewModel = new MainViewModel(node, settings);
-            viewModel.IncomingMessage += (_, message) => ShowIncoming(window, message);
+            viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
+            viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
 
             node.Transfers.ConflictResolver = async (request, ct) =>
                 await Avalonia.Threading.Dispatcher.UIThread
@@ -394,16 +396,29 @@ public partial class App : Application
 
     public bool TrayAvailable => _trayAvailable;
 
-    private void ShowIncoming(MainWindow window, LanMessenger.Core.Models.ChatMessage message)
+    /// <summary>
+    /// Shows the single "New messages" popup. The view model has already decided whether the message
+    /// is announced at all (it adds no row for a conversation open in the focused window), so an empty
+    /// popup model means nothing to show; an open popup picks the message up through its rows.
+    /// </summary>
+    private void ShowIncoming(MainWindow window)
     {
-        if (_node is null || !_node.Settings.ShowMessagePopups)
+        if (window.DataContext is not MainViewModel vm || vm.NewMessages.Rows.Count == 0)
             return;
-        if (window.IsActive && window.DataContext is MainViewModel vm &&
-            vm.SelectedPeer?.NodeId == message.PeerNodeId)
-            return;
+        if (_popup is not null)
+            return;                         // never stack popups: the open one grew a row instead
 
-        var popup = new MessagePopupWindow(message, window);
-        popup.Show(window);
+        _popup = new MessagePopupWindow(vm.NewMessages, window);
+        _popup.Closed += (_, _) => _popup = null;
+        _popup.Show(window);
+    }
+
+    /// <summary>Open brings the main window forward (restoring it from the tray) and then selects the conversation.</summary>
+    private void OpenFromPopup(MainWindow window, string nodeId)
+    {
+        ShowWindow(window, _activationLogger);
+        if (window.DataContext is MainViewModel vm)
+            vm.OpenConversation(nodeId);
     }
 
     public static void ApplyTheme(string theme)

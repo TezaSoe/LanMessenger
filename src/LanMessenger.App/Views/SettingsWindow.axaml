@@ -62,7 +62,7 @@
           <TextBlock Text="Theme"/>
           <ComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="180" HorizontalAlignment="Left"/>
         </StackPanel>
-        <CheckBox Content="Show a popup for incoming messages" IsChecked="{Binding ShowMessagePopups}"/>
+        <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
         <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
         <CheckBox Content="Check for updates automatically (at most once a day)"
                   IsChecked="{Binding CheckForUpdates}"/>

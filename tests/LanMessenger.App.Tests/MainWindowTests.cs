@@ -446,6 +446,152 @@ public class MainWindowTests
         Assert.True(TimelineScrollPolicy.ShouldFollow(0, 400, 1000), "content shorter than the view is at the bottom");
     }
 
+    // ---- "New messages" popup -------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void One_row_per_sender_newest_first_and_a_new_message_updates_that_row()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+
+        chat.Deliver(Incoming("node-b", "b-one"));
+        Assert.True(vm.NewMessages.IsSimpleLayout);
+        Assert.Equal("New message", vm.NewMessages.Title);
+
+        chat.Deliver(Incoming("node-a", "a-one"));
+        Assert.True(vm.NewMessages.IsListLayout);
+        Assert.Equal("New messages (2)", vm.NewMessages.Title);
+        Assert.Equal(["node-a", "node-b"], vm.NewMessages.Rows.Select(r => r.NodeId));
+
+        chat.Deliver(Incoming("node-b", "b-two"));
+        Assert.Equal(2, vm.NewMessages.Rows.Count);
+        Assert.Equal(["node-b", "node-a"], vm.NewMessages.Rows.Select(r => r.NodeId));
+        Assert.Equal(2, vm.NewMessages.Rows[0].Count);
+        Assert.Equal("2 new messages", vm.NewMessages.Rows[0].Summary);
+        Assert.Equal("b-two", vm.NewMessages.Rows[0].LatestText);
+        Assert.Equal("Alice", vm.NewMessages.Rows[1].Sender);
+    }
+
+    [AvaloniaFact]
+    public void Open_selects_that_sender_switches_conversation_and_marks_it_read()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        PumpUntil(() => vm.SelectedPeer?.NodeId == "node-a");
+
+        var row = vm.NewMessages.Rows.Single(r => r.NodeId == "node-b");
+        row.OpenCommand.Execute(null);
+
+        Assert.Equal("node-b", vm.SelectedPeer?.NodeId);
+        Assert.Equal(0, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+        Assert.Contains("node-b", chat.MarkedRead);
+        Assert.Equal(["node-a"], vm.NewMessages.Rows.Select(r => r.NodeId));
+    }
+
+    [AvaloniaFact]
+    public void Dismiss_all_closes_the_popup_and_keeps_the_unread_badges()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+
+        vm.NewMessages.DismissAllCommand.Execute(null);
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(1, vm.Peers.Single(p => p.NodeId == "node-a").Unread);
+        Assert.Equal(1, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+        Assert.Empty(chat.MarkedRead);
+    }
+
+    [AvaloniaFact]
+    public void No_popup_when_that_conversation_is_open_in_the_active_window()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.SelectedPeer is not null);
+        vm.SetWindowActive(true);
+
+        chat.Deliver(Incoming("node-a", "hello"));
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(0, vm.Peers.Single().Unread);
+    }
+
+    [AvaloniaFact]
+    public void A_popup_row_goes_when_the_conversation_is_read_and_the_last_one_closes_the_popup()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+        Assert.Equal(2, vm.NewMessages.Rows.Count);
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        vm.SetWindowActive(true);
+
+        Assert.Equal(["node-b"], vm.NewMessages.Rows.Select(r => r.NodeId));
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+        PumpUntil(() => vm.NewMessages.Rows.Count == 0);
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(0, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+    }
+
+    [AvaloniaFact]
+    public void The_popup_setting_off_keeps_rows_from_ever_appearing()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        chat.Settings.ShowMessagePopups = false;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        chat.Deliver(Incoming("node-a", "hello"));
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(1, vm.Peers.Single().Unread);
+    }
+
+    [AvaloniaFact]
+    public void The_popup_window_lists_one_open_button_per_sender()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-b", "b-one"));
+        chat.Deliver(Incoming("node-a", "a-one"));
+
+        var popup = new MessagePopupWindow(vm.NewMessages, new MainWindow());
+        popup.Show();
+
+        Assert.Equal("New messages (2)", popup.Title);
+        Assert.Equal(2, popup.GetVisualDescendants().OfType<Button>()
+            .Count(b => b.Content as string == "Open" && b.IsEffectivelyVisible));
+    }
+
     private static MainViewModel CreateViewModel(RecordingChat chat) => new(chat, new AppSettings());
 
     private static MainWindow CreateWindow(MainViewModel vm)
