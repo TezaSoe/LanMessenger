@@ -672,6 +672,123 @@ public class TransferTests
     }
 
     [Fact]
+    public async Task Sender_cancel_reaches_the_receiver_as_cancelled_and_is_persisted_with_the_peer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "take-back.txt");
+        await CreateFileAsync(source, 128);
+        var offer = await OfferAsync(a, b, source);
+
+        var senderStates = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId)
+                senderStates.Enqueue(p);
+        };
+        var receiverStates = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId)
+                receiverStates.Enqueue(p.State);
+        };
+
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() => receiverStates.Contains("cancelledBySender")));
+        Assert.DoesNotContain("declined", receiverStates);
+        Assert.DoesNotContain("declined", senderStates.Select(p => p.State));
+
+        var cancelled = senderStates.Last(p => p.State == "cancelled");
+        Assert.Equal(b.Self.NodeId, cancelled.PeerNodeId);
+        Assert.False(cancelled.IsIncoming);
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await a.GetTransfersAsync(b.Self.NodeId)).Any(t => t.Id == offer.TransferId && t.State == "cancelled")));
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await b.GetTransfersAsync(a.Self.NodeId)).Any(t => t.Id == offer.TransferId && t.State == "cancelledBySender")));
+
+        // The persisted rows carry the date, so the From/To filter can find them again.
+        var now = DateTimeOffset.UtcNow;
+        Assert.Contains(await a.GetTransferRangeAsync(b.Self.NodeId, now.AddMinutes(-5), now.AddMinutes(1)),
+            t => t.Id == offer.TransferId);
+        Assert.Empty(await a.GetTransferRangeAsync(b.Self.NodeId, now.AddMinutes(1), now.AddMinutes(5)));
+    }
+
+    [Fact]
+    public async Task A_declined_offer_is_persisted_on_both_sides_with_the_right_peer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "not-wanted.txt");
+        await CreateFileAsync(source, 128);
+        var offer = await OfferAsync(a, b, source);
+
+        var senderDeclined = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "declined")
+                senderDeclined.Enqueue(p);
+        };
+        var receiverDeclined = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "declined")
+                receiverDeclined.Enqueue(p.State);
+        };
+
+        await b.Transfers.RejectAsync(offer.TransferId);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() => !senderDeclined.IsEmpty));
+        var declined = senderDeclined.First();
+        Assert.Equal(b.Self.NodeId, declined.PeerNodeId);
+        Assert.False(declined.IsIncoming);
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await b.GetTransfersAsync(a.Self.NodeId)).Any(t => t.Id == offer.TransferId && t.State == "declined")));
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await a.GetTransfersAsync(b.Self.NodeId)).Any(t => t.Id == offer.TransferId && t.State == "declined")));
+    }
+
+    [Fact]
+    public async Task Declining_after_a_sender_cancel_cannot_turn_the_card_into_declined()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "late-decline.txt");
+        await CreateFileAsync(source, 128);
+        var offer = await OfferAsync(a, b, source);
+
+        var receiverStates = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId)
+                receiverStates.Enqueue(p.State);
+        };
+        var senderStates = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId)
+                senderStates.Enqueue(p.State);
+        };
+
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+        Assert.True(await TestCluster.WaitUntilAsync(() => receiverStates.Contains("cancelledBySender")));
+
+        // The receiver's card was gone, but a late Reject must change nothing anywhere.
+        await b.Transfers.RejectAsync(offer.TransferId);
+        await Task.Delay(400);
+
+        Assert.DoesNotContain("declined", receiverStates);
+        Assert.DoesNotContain("declined", senderStates);
+        Assert.Contains(await b.GetTransfersAsync(a.Self.NodeId), t => t.Id == offer.TransferId && t.State == "cancelledBySender");
+        Assert.Contains(await a.GetTransfersAsync(b.Self.NodeId), t => t.Id == offer.TransferId && t.State == "cancelled");
+    }
+
+    [Fact]
     public async Task An_offer_that_cannot_be_delivered_fails_with_a_reason_instead_of_staying_offered()
     {
         // When the connection or hub call fails, the sender must see the offer fail with a reason,

@@ -137,6 +137,7 @@ public partial class App : Application
             };
             desktop.Exit += (_, _) =>
             {
+                viewModel.Dispose();
                 _activationLog?.Dispose();
                 _activationLog = null;
             };

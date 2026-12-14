@@ -136,12 +136,18 @@
               </Button>
             </Grid>
             <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-              <TextBlock Text="Jump to date" FontSize="12" Opacity="0.6" VerticalAlignment="Center"/>
-              <DatePicker x:Name="JumpDate" Height="32" FontSize="12" Width="130"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="Load the conversation ending on this date"/>
-              <Button Content="Go" Click="JumpToDate_Click" FontSize="12" Height="32" Padding="10,0"
-                      VerticalAlignment="Center"/>
+              <CalendarDatePicker x:Name="RangeFromPicker" Height="32" FontSize="12" Width="140"
+                                  Watermark="From" VerticalAlignment="Center"
+                                  SelectedDateChanged="RangeDate_Changed"
+                                  ToolTip.Tip="Filter history from this day"/>
+              <CalendarDatePicker x:Name="RangeToPicker" Height="32" FontSize="12" Width="140"
+                                  Watermark="To" VerticalAlignment="Center"
+                                  SelectedDateChanged="RangeDate_Changed"
+                                  ToolTip.Tip="Filter history up to and including this day"/>
+              <Button Content="Apply" Click="ApplyRange_Click" FontSize="12" Height="32" Padding="10,0"
+                      VerticalAlignment="Center" ToolTip.Tip="Show only the chosen days"/>
+              <Button Content="Clear" Click="ClearRange_Click" FontSize="12" Height="32" Padding="10,0"
+                      VerticalAlignment="Center" ToolTip.Tip="Show all history"/>
             </StackPanel>
           </StackPanel>
         </Border>
@@ -188,30 +194,39 @@
                 <Border Classes="card" Margin="4,4" Padding="10" CornerRadius="8"
                         Background="{DynamicResource SystemControlBackgroundListLowBrush}">
                   <StackPanel Spacing="6">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <StackPanel Orientation="Horizontal" Spacing="6" ClipToBounds="True">
                         <TextBlock Text="{Binding Sender}" FontWeight="SemiBold"/>
                         <TextBlock Text="·" Opacity="0.4"/>
-                        <TextBlock Text="{Binding Title}"/>
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
-                      <TextBlock Grid.Column="1" Text="{Binding StateLabel}" FontSize="11" Opacity="0.65"/>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Time}" FontSize="11" Opacity="0.65"/>
+                        <TextBlock Text="·" FontSize="11" Opacity="0.4"/>
+                        <TextBlock Text="{Binding StateLabel}" FontSize="11" Opacity="0.65"/>
+                      </StackPanel>
                     </Grid>
                     <Image Source="{Binding Thumbnail}" MaxHeight="120" HorizontalAlignment="Left"
                            IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNotNull}}"/>
                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" Height="6"/>
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="{Binding SizeLabel}" FontSize="11" Opacity="0.6"/>
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Grid ColumnDefinitions="150,Auto,*,Auto" ColumnSpacing="6" MinHeight="30">
+                      <TextBlock Text="{Binding SizeLabel}" Width="150" FontSize="11" Opacity="0.6"
+                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                      <TextBlock Grid.Column="1" Text="{Binding PercentLabel}" Width="36" FontSize="11"
+                                 Opacity="0.6" TextAlignment="Right" VerticalAlignment="Center"/>
+                      <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6"
+                                  VerticalAlignment="Center">
                         <Button Content="Accept" IsVisible="{Binding IsOfferPending}"
-                                Command="{Binding AcceptCommand}" Classes="primary" Padding="10,4"/>
+                                Command="{Binding AcceptCommand}" Classes="primary" Padding="10,0"/>
                         <Button Content="Reject" IsVisible="{Binding IsOfferPending}"
-                                Command="{Binding RejectCommand}" Padding="10,4"/>
+                                Command="{Binding RejectCommand}" Padding="10,0"/>
                         <Button Content="Cancel" IsVisible="{Binding CanCancel}"
-                                Command="{Binding CancelCommand}" Padding="10,4"/>
+                                Command="{Binding CancelCommand}" Padding="10,0"/>
                       </StackPanel>
                     </Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding CanShowInFolder}">
-                      <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,4"/>
+                    <StackPanel Orientation="Horizontal" Spacing="6" Height="30"
+                                IsVisible="{Binding CanShowInFolder}">
+                      <Button Content="Show in folder" Command="{Binding ShowSavedPathInFolderCommand}" Padding="10,0"/>
                     </StackPanel>
                     <TextBlock Text="File not found" IsVisible="{Binding SavedFileMissing}" FontSize="11"
                                Foreground="{DynamicResource SystemErrorTextColor}"/>

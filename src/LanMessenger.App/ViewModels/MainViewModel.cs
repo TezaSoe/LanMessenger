@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace LanMessenger.App.ViewModels;
 
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly IChatService _chat;
     private PeerViewModel? _lastSelectedPeer;
@@ -21,6 +21,15 @@ public partial class MainViewModel : ObservableObject
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
     private readonly Dictionary<Guid, TransferViewModel> _transferIndex = new();
     private readonly Microsoft.Extensions.Logging.ILogger? _logger;
+
+    /// <summary>Byte counts repaint the card at most this often while a transfer is downloading.</summary>
+    private static readonly TimeSpan TransferPaintInterval = TimeSpan.FromMilliseconds(250);
+    private readonly Dictionary<Guid, DateTimeOffset> _lastTransferPaint = [];
+    private readonly Dictionary<Guid, TransferProgress> _deferredProgress = [];
+    private bool _flushScheduled;
+
+    /// <summary>Owns the private copies made from pasted files; disposed when the chat closes.</summary>
+    private readonly AttachmentStaging _pasted = new();
 
     public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null,
         Microsoft.Extensions.Logging.ILogger? logger = null)
@@ -339,10 +348,47 @@ public partial class MainViewModel : ObservableObject
         SendCommand.NotifyCanExecuteChanged();
     }
 
+    /// <summary>
+    /// Files or folders pasted from the clipboard: copy them into the chat's staging folder first,
+    /// then show chips for the copies, so the send never reaches back to the user's originals.
+    /// </summary>
+    public void StagePastedPaths(IReadOnlyList<string> paths)
+    {
+        var staged = _pasted.Stage(paths);
+        foreach (var path in staged)
+        {
+            var unique = UniqueAgainstChips(path);
+            var chip = new AttachmentChip(unique, isFolder: Directory.Exists(unique));
+            PendingAttachments.Add(chip);
+        }
+        OnPropertyChanged(nameof(HasPendingAttachments));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>Two pastes of the same name become "photo.jpg" and "photo (2).jpg" in the chips.</summary>
+    private string UniqueAgainstChips(string path)
+    {
+        var candidate = path;
+        for (var n = 2; PendingAttachments.Any(chip =>
+                 string.Equals(chip.Label, Path.GetFileName(Path.TrimEndingDirectorySeparator(candidate)), StringComparison.Ordinal)); n++)
+        {
+            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+            var renamed = Path.Combine(Path.GetDirectoryName(path)!,
+                $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+            if (Directory.Exists(candidate))
+                Directory.Move(candidate, renamed);
+            else
+                File.Move(candidate, renamed);
+            candidate = renamed;
+        }
+        return candidate;
+    }
+
     [RelayCommand]
     private void RemoveAttachment(AttachmentChip chip)
     {
         PendingAttachments.Remove(chip);
+        _pasted.Remove(chip.Path);
         OnPropertyChanged(nameof(HasPendingAttachments));
         SendCommand.NotifyCanExecuteChanged();
     }
@@ -506,6 +552,29 @@ public partial class MainViewModel : ObservableObject
                 AddTransferToTimeline(transfer);
         }
 
+        // A copying download reports every chunk; repainting the card that often makes it crawl and
+        // jitter. State changes always paint at once, byte counts at most four times a second.
+        var now = DateTimeOffset.UtcNow;
+        if (progress.State == transfer.State && progress.State == "downloading" &&
+            _lastTransferPaint.TryGetValue(progress.TransferId, out var painted) &&
+            now - painted < TransferPaintInterval)
+        {
+            _deferredProgress[progress.TransferId] = progress;
+            ScheduleProgressFlush();
+            return;
+        }
+        ApplyTransferProgress(transfer, progress);
+    });
+
+    private void ApplyTransferProgress(TransferViewModel transfer, TransferProgress progress)
+    {
+        // A cancel is final: a stale offer, accept or decline must not overwrite the card.
+        if (transfer.State is "cancelled" or "cancelledBySender" &&
+            progress.State is "offered" or "accepted" or "declined")
+            return;
+
+        _lastTransferPaint[progress.TransferId] = DateTimeOffset.UtcNow;
+        _deferredProgress.Remove(progress.TransferId);
         transfer.TotalBytes = progress.TotalBytes > 0 ? progress.TotalBytes : transfer.TotalBytes;
         transfer.BytesTransferred = progress.State == "completed"
             ? transfer.TotalBytes
@@ -518,7 +587,32 @@ public partial class MainViewModel : ObservableObject
             StatusText = progress.Error;
         if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "failed")
             transfer.State = progress.State;
-    });
+    }
+
+    /// <summary>Copies a throttled progress sample onto the card soon after it was skipped.</summary>
+    private void ScheduleProgressFlush()
+    {
+        if (_flushScheduled)
+            return;
+        _flushScheduled = true;
+        _ = FlushProgressSoonAsync();
+    }
+
+    private async Task FlushProgressSoonAsync()
+    {
+        await Task.Delay(TransferPaintInterval).ConfigureAwait(false);
+        OnUi(() =>
+        {
+            _flushScheduled = false;
+            foreach (var (id, progress) in _deferredProgress.ToList())
+            {
+                if (_transferIndex.TryGetValue(id, out var transfer))
+                    ApplyTransferProgress(transfer, progress);
+                else
+                    _deferredProgress.Remove(id);
+            }
+        });
+    }
 
     partial void OnSelectedPeerChanged(PeerViewModel? value)
     {
@@ -539,6 +633,62 @@ public partial class MainViewModel : ObservableObject
 
     private long? _oldestLoadedUnixMs;
 
+    /// <summary>UTC bounds of the active From/To filter; null means all history.</summary>
+    private (DateTimeOffset FromUtc, DateTimeOffset ToUtcExclusive)? _activeRange;
+
+    public bool HasActiveRange => _activeRange is not null;
+
+    /// <summary>Local calendar day the filtered history starts at (empty: all history).</summary>
+    [ObservableProperty]
+    private DateTimeOffset? _rangeFrom;
+
+    /// <summary>Local calendar day the filtered history ends at, inclusive (empty: all history).</summary>
+    [ObservableProperty]
+    private DateTimeOffset? _rangeTo;
+
+    /// <summary>
+    /// Rebuilds the timeline from disk for the chosen From/To days. Either side empty means all
+    /// history; the range also bounds paging, search and export.
+    /// </summary>
+    [RelayCommand]
+    public async Task ApplyRangeAsync()
+    {
+        if (SelectedPeer is not { } peer)
+            return;
+
+        if (RangeFrom is not { } from || RangeTo is not { } to)
+        {
+            _activeRange = null;
+        }
+        else
+        {
+            var start = new DateTimeOffset(from.LocalDateTime.Date);
+            var endExclusive = new DateTimeOffset(to.LocalDateTime.Date.AddDays(1));
+            if (endExclusive <= start)
+            {
+                StatusText = "The To date is before the From date.";
+                return;
+            }
+            _activeRange = (start.ToUniversalTime(), endExclusive.ToUniversalTime());
+        }
+
+        OnPropertyChanged(nameof(HasActiveRange));
+        await LoadConversationAsync(peer);
+    }
+
+    [RelayCommand]
+    private async Task ClearRangeAsync()
+    {
+        RangeFrom = null;
+        RangeTo = null;
+        if (SelectedPeer is { } peer)
+        {
+            _activeRange = null;
+            OnPropertyChanged(nameof(HasActiveRange));
+            await LoadConversationAsync(peer);
+        }
+    }
+
     [ObservableProperty]
     private string _searchText = "";
 
@@ -551,31 +701,42 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadConversationAsync(PeerViewModel peer)
     {
-        var page = await _chat.GetConversationPageAsync(peer.NodeId, DateTimeOffset.MaxValue, HistoryPageSize);
-        var transfers = await _chat.GetTransfersAsync(peer.NodeId);
+        var range = _activeRange;
+        var page = range is { } bounds
+            ? await _chat.GetConversationRangeAsync(peer.NodeId, bounds.FromUtc, bounds.ToUtcExclusive.AddTicks(-1))
+            : await _chat.GetConversationPageAsync(peer.NodeId, DateTimeOffset.MaxValue, HistoryPageSize);
+        var transfers = range is { } span
+            ? await _chat.GetTransferRangeAsync(peer.NodeId, span.FromUtc, span.ToUtcExclusive)
+            : await _chat.GetTransfersAsync(peer.NodeId);
         OnUi(() =>
         {
             Messages.Clear();
             _messageIndex.Clear();
             Timeline.Clear();
-            _oldestLoadedUnixMs = page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
+            // A filtered view is complete in one load: no paging past its first day.
+            _oldestLoadedUnixMs = range is null && page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
             foreach (var message in page)
                 AddOrUpdateMessage(message);
             foreach (var record in transfers)
             {
                 if (_transferIndex.TryGetValue(record.Id, out var live))
+                {
                     AddTransferToTimeline(live);
-                else
-                    AddTransferToTimeline(new TransferViewModel(_chat, record.Id, record.Title, record.PeerName,
-                        record.PeerNodeId, record.IsIncoming,
-                        DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher)
-                    {
-                        TotalBytes = record.TotalBytes,
-                        BytesTransferred = record.BytesTransferred,
-                        State = record.State,
-                        Error = record.Error,
-                        SavedPath = record.SavedPath
-                    });
+                    continue;
+                }
+                var card = new TransferViewModel(_chat, record.Id, record.Title, record.PeerName,
+                    record.PeerNodeId, record.IsIncoming,
+                    DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher)
+                {
+                    TotalBytes = record.TotalBytes,
+                    BytesTransferred = record.BytesTransferred,
+                    State = record.State,
+                    Error = record.Error,
+                    SavedPath = record.SavedPath
+                };
+                // A rebuilt card is the live card: later progress updates this one, not a duplicate.
+                _transferIndex[record.Id] = card;
+                AddTransferToTimeline(card);
             }
             OnPropertyChanged(nameof(ShowEmptyConversation));
             // Reading happens only when the conversation is on screen and the window is focused:
@@ -590,8 +751,13 @@ public partial class MainViewModel : ObservableObject
         if (SelectedPeer is not { } peer || _oldestLoadedUnixMs is not { } before)
             return false;
 
+        if (_activeRange is { } bounds && before <= bounds.FromUtc.ToUnixTimeMilliseconds())
+            return false;
+
         var page = await _chat.GetConversationPageAsync(peer.NodeId,
             DateTimeOffset.FromUnixTimeMilliseconds(before), HistoryPageSize);
+        if (_activeRange is { } range)
+            page = page.Where(m => m.TimestampUtc >= range.FromUtc && m.TimestampUtc < range.ToUtcExclusive).ToList();
         if (page.Count == 0)
             return false;
 
@@ -615,6 +781,8 @@ public partial class MainViewModel : ObservableObject
 
         var peerNodeId = SearchAllConversations ? null : SelectedPeer?.NodeId;
         var hits = await _chat.SearchMessagesAsync(SearchText.Trim(), peerNodeId, 200);
+        if (_activeRange is { } range)
+            hits = hits.Where(m => m.TimestampUtc >= range.FromUtc && m.TimestampUtc < range.ToUtcExclusive).ToList();
         OnUi(() =>
         {
             Messages.Clear();
@@ -636,26 +804,6 @@ public partial class MainViewModel : ObservableObject
         StatusText = "";
         if (SelectedPeer is { } peer)
             _ = LoadConversationAsync(peer);
-    }
-
-    /// <summary>Replaces the timeline with the page that ends on <paramref name="date"/>.</summary>
-    public async Task JumpToDateAsync(DateTimeOffset date)
-    {
-        if (SelectedPeer is not { } peer)
-            return;
-
-        var endExclusive = new DateTimeOffset(date.Date.AddDays(1), date.Offset);
-        var page = await _chat.GetConversationPageAsync(peer.NodeId, endExclusive, HistoryPageSize);
-        OnUi(() =>
-        {
-            Messages.Clear();
-            _messageIndex.Clear();
-            Timeline.Clear();
-            _oldestLoadedUnixMs = page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
-            foreach (var message in page)
-                AddOrUpdateMessage(message);
-            OnPropertyChanged(nameof(ShowEmptyConversation));
-        });
     }
 
     /// <summary>Plain-text or CSV export of one conversation over a date range (local dates, inclusive).</summary>
@@ -807,6 +955,14 @@ public partial class MainViewModel : ObservableObject
             action();
         else
             Dispatcher.UIThread.Post(action);
+    }
+
+    /// <summary>Stops pending coalesced repaints and removes every copy made from pasted files.</summary>
+    public void Dispose()
+    {
+        _flushScheduled = false;
+        _deferredProgress.Clear();
+        _pasted.Dispose();
     }
 }
 

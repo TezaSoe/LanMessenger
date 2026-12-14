@@ -34,6 +34,16 @@ public interface IChatService
         CancellationToken ct = default) =>
         GetConversationAsync(peerNodeId, ct);
     Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default);
+
+    /// <summary>Transfers inside [fromUtc, toUtcExclusive), oldest first.</summary>
+    async Task<IReadOnlyList<TransferRecord>> GetTransferRangeAsync(string peerNodeId, DateTimeOffset fromUtc,
+        DateTimeOffset toUtcExclusive, CancellationToken ct = default)
+    {
+        var fromMs = fromUtc.ToUnixTimeMilliseconds();
+        var toMs = toUtcExclusive.ToUnixTimeMilliseconds();
+        var all = await GetTransfersAsync(peerNodeId, ct).ConfigureAwait(false);
+        return all.Where(t => t.TimestampUnixMs >= fromMs && t.TimestampUnixMs < toMs).ToList();
+    }
     Task RetryPendingAsync(CancellationToken ct = default);
     Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default);
     Task RefreshPeersAsync(CancellationToken ct = default);

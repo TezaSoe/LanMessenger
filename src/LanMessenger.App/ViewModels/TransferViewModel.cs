@@ -42,6 +42,9 @@ public partial class TransferViewModel : ObservableObject
 
     public DateTimeOffset Timestamp { get; }
 
+    /// <summary>Local wall-clock time on the card, as on message bubbles.</summary>
+    public string Time => Timestamp.ToLocalTime().ToString("HH:mm");
+
     [ObservableProperty]
     private Avalonia.Media.IImage? _thumbnail;
 
@@ -57,11 +60,13 @@ public partial class TransferViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Progress))]
     [NotifyPropertyChangedFor(nameof(SizeLabel))]
+    [NotifyPropertyChangedFor(nameof(PercentLabel))]
     private long _bytesTransferred;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Progress))]
     [NotifyPropertyChangedFor(nameof(SizeLabel))]
+    [NotifyPropertyChangedFor(nameof(PercentLabel))]
     private long _totalBytes;
 
     [ObservableProperty]
@@ -130,6 +135,9 @@ public partial class TransferViewModel : ObservableObject
     public string SizeLabel => TotalBytes > 0
         ? $"{FormatBytes(BytesTransferred)} / {FormatBytes(TotalBytes)}"
         : "";
+
+    /// <summary>Right-aligned percentage beside the byte count; a fixed width keeps the row still.</summary>
+    public string PercentLabel => TotalBytes > 0 ? $"{Progress:0}%" : "";
 
     [RelayCommand]
     private void ShowSavedPathInFolder()

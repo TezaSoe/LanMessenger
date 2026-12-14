@@ -820,6 +820,214 @@ public class MainWindowTests
         }
     }
 
+    [AvaloniaFact]
+    public void A_transfer_card_carries_its_local_time_beside_the_state()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.OfferIncoming("node-a", "holiday.png");
+
+        var card = Assert.Single(vm.Transfers);
+        Assert.Matches(@"^\d{2}:\d{2}$", card.Time);
+        Assert.True((DateTimeOffset.Now - card.Timestamp).Duration() < TimeSpan.FromMinutes(1));
+    }
+
+    [AvaloniaFact]
+    public void Download_samples_show_a_percentage_with_a_fixed_width()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var offer = chat.OfferIncoming("node-a", "photo.jpg");
+
+        chat.Report(offer, "downloading", 1024);
+
+        var card = Assert.Single(vm.Transfers);
+        Assert.Equal("25%", card.PercentLabel);
+        Assert.EndsWith("/ 4 KB", card.SizeLabel);
+    }
+
+    [AvaloniaFact]
+    public void Rapid_download_samples_are_coalesced_and_the_last_one_still_lands()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var offer = chat.OfferIncoming("node-a", "big.bin");
+
+        for (var i = 1; i <= 8; i++)
+            chat.Report(offer, "downloading", i * 256);
+        chat.Report(offer, "downloading", 4096);
+
+        var card = Assert.Single(vm.Transfers);
+        PumpUntil(() => card.BytesTransferred == 4096);
+        Assert.Equal(4096, card.BytesTransferred);
+    }
+
+    [AvaloniaFact]
+    public void A_decline_arriving_after_the_sender_cancelled_does_not_overwrite_the_card()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var offer = chat.OfferIncoming("node-a", "pull-back.png");
+
+        chat.Report(offer, "cancelledBySender");
+        chat.Report(offer, "declined");
+
+        Assert.Equal("Cancelled by the sender", Assert.Single(vm.Transfers).StateLabel);
+    }
+
+    [AvaloniaFact]
+    public void Pasted_paths_become_chips_of_private_copies_with_deduped_names()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var folder = Directory.CreateTempSubdirectory("lm-paste-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "note.txt");
+            File.WriteAllText(source, "hello");
+
+            vm.StagePastedPaths([source]);
+            var chip = Assert.Single(vm.PendingAttachments);
+            Assert.NotEqual(source, chip.Path);
+            Assert.Equal("hello", File.ReadAllText(chip.Path));
+
+            var folderSource = Path.Combine(folder.FullName, "album");
+            Directory.CreateDirectory(folderSource);
+            File.WriteAllText(Path.Combine(folderSource, "a.jpg"), "img");
+            vm.StagePastedPaths([folderSource]);
+            var folderChip = vm.PendingAttachments[1];
+            Assert.True(Directory.Exists(folderChip.Path));
+            Assert.Equal("img", File.ReadAllText(Path.Combine(folderChip.Path, "a.jpg")));
+
+            vm.StagePastedPaths([source]);
+            Assert.Equal(["note.txt", "📁 album", "note (2).txt"], vm.PendingAttachments.Select(c => c.Label));
+
+            // The original may go away; the staged copy is what gets sent.
+            File.Delete(source);
+            Assert.True(File.Exists(chip.Path));
+
+            var staged = chip.Path;
+            vm.RemoveAttachmentCommand.Execute(chip);
+            Assert.False(File.Exists(staged));
+        }
+        finally
+        {
+            folder.Delete(true);
+            vm.Dispose();
+        }
+    }
+
+    [AvaloniaFact]
+    public void From_and_To_dates_show_only_the_chosen_days_and_bound_paging()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var today = DateTime.Today;
+        var yesterday = today.AddDays(-1);
+
+        chat.Deliver(At(yesterday.AddHours(9), "yesterday"));
+        chat.Deliver(At(today.AddHours(8), "today"));
+        chat.Deliver(At(today.AddDays(-6), "a week ago"));
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = Guid.NewGuid(), PeerNodeId = "node-a", PeerName = "Alice", Title = "old.bin",
+            State = "completed", TimestampUnixMs = new DateTimeOffset(today.AddDays(-6)).ToUnixTimeMilliseconds(),
+            IsIncoming = true, TotalBytes = 10, BytesTransferred = 10
+        });
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = Guid.NewGuid(), PeerNodeId = "node-a", PeerName = "Alice", Title = "today.bin",
+            State = "completed", TimestampUnixMs = new DateTimeOffset(today.AddHours(9)).ToUnixTimeMilliseconds(),
+            IsIncoming = true, TotalBytes = 10, BytesTransferred = 10
+        });
+
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Messages.Count == 3 && vm.Transfers.Count == 2);
+
+        vm.RangeFrom = new DateTimeOffset(yesterday);
+        vm.RangeTo = new DateTimeOffset(today);
+        vm.ApplyRangeCommand.Execute(null);
+        PumpUntil(() => vm.Messages.Count == 2);
+
+        Assert.Equal(["yesterday", "today"], vm.Messages.Select(m => m.Text));
+        Assert.Equal(["today.bin"], vm.Timeline.OfType<TransferViewModel>().Select(t => t.Title));
+        Assert.False(vm.LoadOlderAsync().GetAwaiter().GetResult());
+
+        vm.ClearRangeCommand.Execute(null);
+        PumpUntil(() => vm.Messages.Count == 3);
+        Assert.Equal(2, vm.Timeline.OfType<TransferViewModel>().Count());
+    }
+
+    [AvaloniaFact]
+    public void The_card_keeps_its_height_while_the_percentage_moves()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        var offer = chat.OfferIncoming("node-a", "photo.jpg");
+        var window = CreateWindow(vm);
+        Pump();
+
+        var card = window.GetVisualDescendants().OfType<Border>()
+            .First(b => b.DataContext is TransferViewModel && b.Classes.Contains("card"));
+        var before = card.Bounds.Height;
+
+        chat.Report(offer, "downloading", 512);
+        Pump();
+        var middle = card.Bounds.Height;
+
+        chat.Report(offer, "downloading", 3686);
+        Pump();
+        var after = card.Bounds.Height;
+
+        Assert.True(before > 0);
+        Assert.Equal(before, middle);
+        Assert.Equal(before, after);
+    }
+
+    [AvaloniaFact]
+    public void A_rebuilt_declined_card_shows_declined_and_offers_no_buttons()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = Guid.NewGuid(), PeerNodeId = "node-a", PeerName = "Alice", Title = "not-wanted.png",
+            State = "declined", TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            IsIncoming = true, TotalBytes = 100, BytesTransferred = 0
+        });
+
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Any());
+
+        var card = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        Assert.Equal("Declined", card.StateLabel);
+        Assert.False(card.IsOfferPending);
+        Assert.False(card.CanCancel);
+    }
+
+    private static ChatMessage At(DateTime local, string text) => new()
+    {
+        LocalNodeId = "self", PeerNodeId = "node-a", PeerName = "Alice", Text = text,
+        TimestampUtc = new DateTimeOffset(local), State = MessageState.Read, IsIncoming = true
+    };
+
     private static MainViewModel CreateViewModel(RecordingChat chat) => new(chat, new AppSettings());
 
     private static MainWindow CreateWindow(MainViewModel vm)
@@ -967,7 +1175,19 @@ public class MainWindowTests
         private readonly List<ChatMessage> _history = [];
 
         public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<TransferRecord>>(
+                Transfers.Where(t => t.PeerNodeId == peerNodeId).OrderBy(t => t.TimestampUnixMs).ToList());
+
+        public Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from,
+            DateTimeOffset to, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>(
+                _history.Where(m => m.PeerNodeId == peerNodeId && m.TimestampUtc >= from && m.TimestampUtc <= to)
+                    .OrderBy(m => m.TimestampUtc).ToList());
+
+        public void AddTransfer(TransferRecord record) => Transfers.Add(record);
+
+        public List<TransferRecord> Transfers { get; } = [];
 
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default)
         {

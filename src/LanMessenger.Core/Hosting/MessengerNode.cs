@@ -215,6 +215,16 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         return await _transferStore.GetForPeerAsync(peerNodeId, ct: ct).ConfigureAwait(false);
     }
 
+    /// <summary>Persisted transfers inside a UTC range, oldest first (the date-range filter).</summary>
+    public async Task<IReadOnlyList<TransferRecord>> GetTransferRangeAsync(string peerNodeId, DateTimeOffset fromUtc,
+        DateTimeOffset toUtcExclusive, CancellationToken ct = default)
+    {
+        if (_transferStore is null)
+            return [];
+        return await _transferStore.GetForPeerRangeAsync(peerNodeId, fromUtc.ToUnixTimeMilliseconds(),
+            toUtcExclusive.ToUnixTimeMilliseconds(), ct).ConfigureAwait(false);
+    }
+
     public Task RetryPendingAsync(CancellationToken ct = default) => Messaging.RetryPendingAsync(ct);
 
     public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) =>

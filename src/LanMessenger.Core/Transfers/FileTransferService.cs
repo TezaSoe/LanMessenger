@@ -125,14 +125,9 @@ public sealed class FileTransferService : IAsyncDisposable
 
         transfer.Accepted = response.Accepted;
         transfer.Declined = !response.Accepted;
-        ProgressChanged?.Invoke(this, new TransferProgress
-        {
-            TransferId = transfer.TransferId,
-            PeerName = transfer.Offer.FromName,
-            FileName = transfer.Offer.Title,
-            State = response.Accepted ? "accepted" : "declined",
-            TotalBytes = transfer.Offer.TotalBytes
-        });
+        // Same path as any other state change: the card updates, the peer is known, and the row in
+        // SQLite survives a restart instead of sitting at "offered" forever.
+        Report(transfer.Offer, transfer.Offer.Title, 0, response.Accepted ? "accepted" : "declined");
     }
 
     public async Task<FileOfferDto?> SendFilesAsync(PeerInfo peer, IReadOnlyList<string> paths, CancellationToken ct = default)
@@ -252,13 +247,25 @@ public sealed class FileTransferService : IAsyncDisposable
 
     public async Task RejectAsync(Guid transferId, CancellationToken ct = default)
     {
-        if (!_incoming.TryRemove(transferId, out var incoming))
+        if (!_incoming.TryGetValue(transferId, out var incoming))
             return;
-        var peer = _peers.Find(incoming.Offer.FromNodeId);
-        if (peer is null)
-            return;
-        var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, false], ct).ConfigureAwait(false);
+
+        try
+        {
+            if (_peers.Find(incoming.Offer.FromNodeId) is { } peer)
+            {
+                var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+                await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, false], ct)
+                    .ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            // Persist the decline against the receiver's own timeline; the answer above already told
+            // the sender, so no extra status message goes back over the wire.
+            Report(incoming.Offer, incoming.Offer.Title, 0, "declined", notify: false);
+            _incoming.TryRemove(transferId, out _);
+        }
     }
 
     public void Cancel(Guid transferId)
@@ -296,10 +303,11 @@ public sealed class FileTransferService : IAsyncDisposable
         }
         finally
         {
-            if (_outgoing.TryRemove(transferId, out var removed))
-            {
+            // Report before dropping the entry: PersistSnapshot and the progress event need the
+            // outgoing row to know the peer, and the sender's timeline is rebuilt from that row.
+            if (_outgoing.TryGetValue(transferId, out var removed))
                 Report(removed.Offer, removed.Offer.Title, 0, "cancelled", "Cancelled by you");
-            }
+            _outgoing.TryRemove(transferId, out _);
         }
     }
 
@@ -641,7 +649,7 @@ public sealed class FileTransferService : IAsyncDisposable
     }
 
     private void Report(FileOfferDto offer, string fileName, long transferred, string state,
-        string? error = null, string? localPath = null)
+        string? error = null, string? localPath = null, bool notify = true)
     {
         var isIncoming = _incoming.ContainsKey(offer.TransferId);
         _outgoing.TryGetValue(offer.TransferId, out var outgoing);
@@ -665,9 +673,9 @@ public sealed class FileTransferService : IAsyncDisposable
             if (outgoing is not null || incoming is not null)
                 PersistSnapshot(offer, isIncoming, transferred, state, error, localPath);
         }
-        NotifySender(offer, fileName, transferred, state, error);
+        if (notify)
+            NotifySender(offer, fileName, transferred, state, error);
     }
-
     /// <summary>Keeps the transfer row in SQLite in step with the live progress, for the timeline after a restart.</summary>
     private void PersistSnapshot(FileOfferDto offer, bool isIncoming, long transferred, string state,
         string? error, string? localPath)
@@ -776,6 +784,9 @@ public sealed class FileTransferService : IAsyncDisposable
         {
             incoming.Cancellation.Cancel();
             Report(incoming.Offer, incoming.Offer.Title, 0, "cancelledBySender", "Cancelled by the sender");
+            // A cancel is final: drop the live offer too, so a late Decline/Accept finds nothing and
+            // can never overwrite the card with "declined".
+            _incoming.TryRemove(args.TransferId, out _);
         }
     }
 

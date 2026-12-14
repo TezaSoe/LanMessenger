@@ -24,7 +24,38 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => _viewModel?.SetWindowActive(false);
         ExportFrom.SelectedDate = DateTimeOffset.Now.AddDays(-30);
         ExportTo.SelectedDate = DateTimeOffset.Now;
-        JumpDate.SelectedDate = DateTimeOffset.Now;
+        AddHandler(KeyDownEvent, OnPasteFiles, RoutingStrategies.Tunnel);
+    }
+
+    /// <summary>
+    /// ⌘V / Ctrl+V with files (or a list of existing paths) on the clipboard stages copies and adds
+    /// chips. Plain text falls through to the compose box, which pastes it as a message.
+    /// </summary>
+    private async void OnPasteFiles(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.V ||
+            !(e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) ||
+            _viewModel is null)
+            return;
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null)
+            return;
+
+        var paths = new List<string>();
+        if (await clipboard.TryGetFilesAsync() is { Length: > 0 } files)
+            paths.AddRange(files.Select(item => item.TryGetLocalPath()).OfType<string>());
+
+        if (paths.Count == 0 && await clipboard.TryGetTextAsync() is { } text)
+            paths.AddRange(text.Split('\n')
+                .Select(line => line.Trim().Trim('"'))
+                .Where(path => File.Exists(path) || Directory.Exists(path)));
+
+        if (paths.Count == 0)
+            return;
+
+        _viewModel.StagePastedPaths(paths);
+        e.Handled = true;
     }
 
     public void AttachViewModel(MainViewModel viewModel)
@@ -153,11 +184,28 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void JumpToDate_Click(object? sender, RoutedEventArgs e)
+    private async void ApplyRange_Click(object? sender, RoutedEventArgs e) => await ApplyRangeAsync();
+
+    private async void ClearRange_Click(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel is null || JumpDate.SelectedDate is not { } date)
+        if (_viewModel is null)
             return;
-        await _viewModel.JumpToDateAsync(date);
+        RangeFromPicker.SelectedDate = null;
+        RangeToPicker.SelectedDate = null;
+        await _viewModel.ClearRangeCommand.ExecuteAsync(null);
+        ScrollToEnd();
+    }
+
+    /// <summary>A chosen day rebuilds the timeline at once; the Apply button re-runs the same thing.</summary>
+    private async void RangeDate_Changed(object? sender, SelectionChangedEventArgs e) => await ApplyRangeAsync();
+
+    private async Task ApplyRangeAsync()
+    {
+        if (_viewModel is null)
+            return;
+        _viewModel.RangeFrom = RangeFromPicker.SelectedDate;
+        _viewModel.RangeTo = RangeToPicker.SelectedDate;
+        await _viewModel.ApplyRangeCommand.ExecuteAsync(null);
         ScrollToEnd();
     }
 

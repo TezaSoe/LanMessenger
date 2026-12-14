@@ -23,6 +23,10 @@ public interface ITransferStore
 {
     Task SaveAsync(TransferRecord record, CancellationToken ct = default);
     Task<IReadOnlyList<TransferRecord>> GetForPeerAsync(string peerNodeId, int limit = 200, CancellationToken ct = default);
+
+    /// <summary>Transfers inside [fromUnixMs, toUnixMs), oldest first.</summary>
+    Task<IReadOnlyList<TransferRecord>> GetForPeerRangeAsync(string peerNodeId, long fromUnixMs, long toUnixMs,
+        CancellationToken ct = default);
 }
 
 public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factory) : ITransferStore
@@ -55,6 +59,17 @@ public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factor
             .Take(limit)
             .ToListAsync(ct).ConfigureAwait(false);
         records.Reverse();
+        return records;
+    }
+
+    public async Task<IReadOnlyList<TransferRecord>> GetForPeerRangeAsync(string peerNodeId, long fromUnixMs,
+        long toUnixMs, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Transfers
+            .Where(t => t.PeerNodeId == peerNodeId && t.TimestampUnixMs >= fromUnixMs && t.TimestampUnixMs < toUnixMs)
+            .OrderBy(t => t.TimestampUnixMs)
+            .ToListAsync(ct).ConfigureAwait(false);
         return records;
     }
 }
