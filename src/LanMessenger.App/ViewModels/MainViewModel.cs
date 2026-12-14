@@ -14,6 +14,7 @@ namespace LanMessenger.App.ViewModels;
 public partial class MainViewModel : ObservableObject
 {
     private readonly IChatService _chat;
+    private PeerViewModel? _lastSelectedPeer;
     private readonly IFileLauncher _launcher;
     private readonly Dictionary<string, PeerViewModel> _peerIndex = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
@@ -104,6 +105,20 @@ public partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     private string _composeText = "";
 
+    /// <summary>
+    /// The one source of truth for who is receiving what is composed: the ticked peers, or — when none
+    /// is ticked — the conversation currently open. Text, files and folders all send to this list, so
+    /// the To: line can never disagree with what a send actually does.
+    /// </summary>
+    public IReadOnlyList<PeerViewModel> Recipients =>
+        Peers.Where(p => p.IsSelected).ToList() is { Count: > 0 } ticked
+            ? ticked
+            : SelectedPeer is { } open
+                ? [open]
+                : [];
+
+    private bool HasRecipients() => Recipients.Count > 0;
+
     [ObservableProperty]
     private string _statusText = "Starting…";
 
@@ -136,10 +151,8 @@ public partial class MainViewModel : ObservableObject
     {
         get
         {
-            var ticked = Peers.Where(p => p.IsSelected).Select(p => p.Name).ToList();
-            if (ticked.Count > 0)
-                return "To: " + string.Join(", ", ticked);
-            return SelectedPeer is { } peer ? $"To: {peer.Name}" : "To: (select a peer)";
+            var names = Recipients.Select(p => p.Name).ToList();
+            return names.Count == 0 ? "To: (select a peer)" : "To: " + string.Join(", ", names);
         }
     }
 
@@ -154,31 +167,51 @@ public partial class MainViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    private bool CanSend() => !string.IsNullOrWhiteSpace(ComposeText) && HasRecipients();
-
-    private bool HasRecipients() => Peers.Any(p => p.IsSelected) || SelectedPeer is not null;
-
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task SendAsync()
     {
-        var recipients = Peers.Where(p => p.IsSelected).Select(p => p.NodeId).ToList();
-        if (recipients.Count == 0 && SelectedPeer is not null)
-            recipients.Add(SelectedPeer.NodeId);
-        if (recipients.Count == 0)
+        var nodeIds = Recipients.Select(p => p.NodeId).ToList();
+        if (nodeIds.Count == 0)
             return;
 
         var text = ComposeText;
+        var chips = PendingAttachments.ToList();
+        var hasText = !string.IsNullOrWhiteSpace(text);
+        if (!hasText && chips.Count == 0)
+            return;
+
         ComposeText = "";
-        var sent = await _chat.SendTextAsync(recipients, text);
-        OnUi(() =>
+        PendingAttachments.Clear();
+        OnPropertyChanged(nameof(HasPendingAttachments));
+        SendCommand.NotifyCanExecuteChanged();
+
+        if (hasText)
         {
-            foreach (var message in sent)
+            var sent = await _chat.SendTextAsync(nodeIds, text);
+            OnUi(() =>
             {
-                if (SelectedPeer is { } peer && message.PeerNodeId == peer.NodeId)
-                    AddOrUpdateMessage(message);
+                foreach (var message in sent)
+                {
+                    if (SelectedPeer is { } peer && message.PeerNodeId == peer.NodeId)
+                        AddOrUpdateMessage(message);
+                }
+                UpdateStatus();
+            });
+        }
+
+        if (chips.Count > 0)
+        {
+            StatusText = $"Offering {chips.Count} item(s)…";
+            try
+            {
+                var offers = await _chat.SendFilesAsync(nodeIds, chips.Select(c => c.Path));
+                StatusText = offers.Count > 0 ? "File offer sent." : "File offer could not be sent.";
             }
-            UpdateStatus();
-        });
+            catch (Exception ex)
+            {
+                StatusText = $"File offer failed: {ex.Message}";
+            }
+        }
     }
 
     [RelayCommand]
@@ -248,18 +281,74 @@ public partial class MainViewModel : ObservableObject
     {
         if (paths.Count == 0)
             return;
-        var recipients = Peers.Where(p => p.IsSelected).Select(p => p.NodeId).ToList();
-        if (recipients.Count == 0 && SelectedPeer is not null)
-            recipients.Add(SelectedPeer.NodeId);
-        if (recipients.Count == 0)
+        var nodeIds = Recipients.Select(p => p.NodeId).ToList();
+        if (nodeIds.Count == 0)
         {
             StatusText = "Select a peer before sending files.";
             return;
         }
 
         StatusText = $"Offering {paths.Count} item(s)…";
-        await _chat.SendFilesAsync(recipients, paths);
+        await _chat.SendFilesAsync(nodeIds, paths);
         StatusText = "File offer sent.";
+    }
+
+    // ---- Staged attachments (drafts) -------------------------------------------------------
+
+    /// <summary>
+    /// Files and folders picked for this conversation but not sent yet. They become chips in the
+    /// compose box and go out only when Send is pressed, so a change of recipients applies to them.
+    /// </summary>
+    public ObservableCollection<AttachmentChip> PendingAttachments { get; } = [];
+
+    public bool HasPendingAttachments => PendingAttachments.Count > 0;
+
+    /// <summary>Per-conversation drafts: switching conversation parks the chips and restores them on return.</summary>
+    private readonly Dictionary<string, List<AttachmentChip>> _drafts = [];
+
+    /// <summary>Stages files and folders (a directory is kept whole; the service expands it on send).</summary>
+    public void StagePaths(IReadOnlyList<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            if (PendingAttachments.Any(c => string.Equals(c.Path, path, StringComparison.Ordinal)))
+                continue;
+            PendingAttachments.Add(new AttachmentChip(path, isFolder: Directory.Exists(path)));
+        }
+        OnPropertyChanged(nameof(HasPendingAttachments));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand]
+    private void RemoveAttachment(AttachmentChip chip)
+    {
+        PendingAttachments.Remove(chip);
+        OnPropertyChanged(nameof(HasPendingAttachments));
+        SendCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanSend() =>
+        (!string.IsNullOrWhiteSpace(ComposeText) || PendingAttachments.Count > 0) && HasRecipients();
+
+    /// <summary>Saves the open conversation's chips when the selection moves away.</summary>
+    private void ParkDraft(PeerViewModel? from)
+    {
+        if (from is null)
+            return;
+        if (PendingAttachments.Count == 0)
+            _drafts.Remove(from.NodeId);
+        else
+            _drafts[from.NodeId] = PendingAttachments.ToList();
+    }
+
+    private void RestoreDraft(PeerViewModel? to)
+    {
+        PendingAttachments.Clear();
+        if (to is not null && _drafts.Remove(to.NodeId, out var chips))
+            foreach (var chip in chips)
+                PendingAttachments.Add(chip);
+        OnPropertyChanged(nameof(HasPendingAttachments));
+        SendCommand.NotifyCanExecuteChanged();
     }
 
     private void OnPeerChanged(object? sender, PeerChange change) => OnUi(() =>
@@ -386,6 +475,9 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedPeerChanged(PeerViewModel? value)
     {
+        ParkDraft(_lastSelectedPeer);
+        _lastSelectedPeer = value;
+        RestoreDraft(value);
         OnPropertyChanged(nameof(ConversationTitle));
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));

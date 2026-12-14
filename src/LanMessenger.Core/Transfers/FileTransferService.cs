@@ -51,6 +51,7 @@ public sealed class FileTransferService : IAsyncDisposable
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly ITransferStore? _store;
+    private readonly ILogger? _log;
     private Task? _expiryLoop;
 
     /// <summary>
@@ -71,6 +72,7 @@ public sealed class FileTransferService : IAsyncDisposable
         _auth = auth;
         _events = events;
         _logger = logger;
+        _log = logger;
         _store = transferStore;
         _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
         _http = new HttpClient(httpHandler ??
@@ -81,6 +83,7 @@ public sealed class FileTransferService : IAsyncDisposable
 
         _events.FileOfferReceived += OnOfferReceived;
         _events.FileOfferAnswered += OnOfferAnswered;
+        _events.TransferCancelled += OnTransferCancelledBySender;
         _events.TransferStatusReceived += OnTransferStatus;
     }
 
@@ -176,8 +179,22 @@ public sealed class FileTransferService : IAsyncDisposable
             ExpiresUtc = offer.ExpiresUtc
         };
 
-        var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-        await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
+        try
+        {
+            var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+            await connection.InvokeAsync("OfferFile", [offer], ct).ConfigureAwait(false);
+            _log?.LogInformation("Offer {TransferId} to {PeerNodeId} ({Title}, {Files} file(s), {Bytes} bytes) delivered.",
+                transferId, peer.NodeId, offer.Title, files.Count, offer.TotalBytes);
+        }
+        catch (Exception ex)
+        {
+            var reason = $"Offer could not be delivered: {ex.Message}";
+            _log?.LogInformation("Offer {TransferId} to {PeerNodeId} ({Title}) FAILED to deliver: {Reason}",
+                transferId, peer.NodeId, offer.Title, reason);
+            _outgoing.TryRemove(transferId, out _);
+            Report(offer, offer.Title, 0, "failed", reason);
+            return offer;
+        }
 
         Report(offer, offer.Title, 0, "offered",
             localPath: files.Count == 1 && !offer.Files[0].RelativePath.Contains('/') &&
@@ -236,6 +253,42 @@ public sealed class FileTransferService : IAsyncDisposable
     {
         if (_incoming.TryGetValue(transferId, out var incoming) && !incoming.Cancellation.IsCancellationRequested)
             incoming.Cancellation.Cancel();
+    }
+
+    /// <summary>
+    /// Sender-side cancel for an outgoing offer or in-progress upload. If the peer can be reached the
+    /// cancel is delivered; if not, the item is failed here with the reason so it never sits at
+    /// "offered" with no explanation, and the peer (if it later accepts) fails on its own expiry.
+    /// </summary>
+    public async Task CancelOutgoingAsync(Guid transferId, CancellationToken ct = default)
+    {
+        if (!_outgoing.TryGetValue(transferId, out var outgoing))
+            return;
+
+        try
+        {
+            var peer = _peers.Find(outgoing.PeerNodeId);
+            if (peer is not null)
+            {
+                var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
+                await connection.InvokeAsync("CancelTransfer", [transferId, _identity.NodeId], ct)
+                    .ConfigureAwait(false);
+            }
+            _log?.LogInformation("Outgoing transfer {TransferId} to {PeerNodeId} cancelled by the sender.",
+                transferId, outgoing.PeerNodeId);
+        }
+        catch (Exception ex)
+        {
+            _log?.LogInformation("Outgoing transfer {TransferId} to {PeerNodeId}: cancel not delivered ({Message}); marked failed locally.",
+                transferId, outgoing.PeerNodeId, ex.Message);
+        }
+        finally
+        {
+            if (_outgoing.TryRemove(transferId, out var removed))
+            {
+                Report(removed.Offer, removed.Offer.Title, 0, "cancelled", "Cancelled by you");
+            }
+        }
     }
 
     public async Task ResumeAsync(Guid transferId, CancellationToken ct = default)
@@ -697,6 +750,17 @@ public sealed class FileTransferService : IAsyncDisposable
                     _lastStatusSent.TryRemove(offer.TransferId, out _);
             }
         });
+    }
+
+    /// <summary>The sender of a transfer we were offered (or were receiving) cancelled it.</summary>
+    private void OnTransferCancelledBySender(object? sender, (Guid TransferId, string FromNodeId) args)
+    {
+        if (_incoming.TryGetValue(args.TransferId, out var incoming) &&
+            incoming.Offer.FromNodeId == args.FromNodeId)
+        {
+            incoming.Cancellation.Cancel();
+            Report(incoming.Offer, incoming.Offer.Title, 0, "cancelled", "Cancelled by the sender");
+        }
     }
 
     private void OnTransferStatus(object? sender, TransferStatus status)

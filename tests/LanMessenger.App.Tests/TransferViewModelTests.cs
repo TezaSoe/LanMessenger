@@ -159,6 +159,7 @@ public class TransferViewModelTests
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
 
         public void Dispose() { }
@@ -284,6 +285,7 @@ public class TransferViewModelTests
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

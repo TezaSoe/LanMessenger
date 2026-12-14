@@ -187,6 +187,25 @@
         <Border Grid.Row="2" Padding="12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">
           <StackPanel Spacing="4">
             <TextBlock Text="{Binding ToLine}" FontSize="11" Opacity="0.7"/>
+            <!-- Staged attachments: one chip each, removable before Send. -->
+            <ItemsControl ItemsSource="{Binding PendingAttachments}" IsVisible="{Binding HasPendingAttachments}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel/>
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AttachmentChip">
+                  <Border Classes="card" Margin="0,0,6,6" Padding="8,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+                      <Button Content="✕" Padding="4,0" Command="{Binding $parent[ItemsControl].DataContext.RemoveAttachmentCommand}"
+                              CommandParameter="{Binding}"/>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
               <TextBox Grid.Column="0" Text="{Binding ComposeText}" Watermark="Write a message…"
                        AcceptsReturn="True" Height="76" TextWrapping="Wrap"

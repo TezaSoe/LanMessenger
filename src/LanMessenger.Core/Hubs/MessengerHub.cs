@@ -125,4 +125,12 @@ public sealed class MessengerHub : Hub
         _events.RaiseTransferStatus(status);
         return Task.CompletedTask;
     }
+
+    /// <summary>The sender cancelled a transfer they had offered to us.</summary>
+    public Task CancelTransfer(Guid transferId, string fromNodeId)
+    {
+        EnsureSender(fromNodeId);
+        _events.RaiseTransferCancelled(transferId, fromNodeId);
+        return Task.CompletedTask;
+    }
 }

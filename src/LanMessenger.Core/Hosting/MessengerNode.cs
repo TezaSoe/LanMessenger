@@ -228,6 +228,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
 
     public void CancelTransfer(Guid transferId) => Transfers.Cancel(transferId);
 
+    public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.CancelOutgoingAsync(transferId, ct);
+
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
     {
         await SettingsStore.SaveAsync(settings, ct).ConfigureAwait(false);

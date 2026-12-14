@@ -592,6 +592,93 @@ public class MainWindowTests
             .Count(b => b.Content as string == "Open" && b.IsEffectivelyVisible));
     }
 
+    // ---- Recipients and staged attachments ------------------------------------------------
+
+    [AvaloniaFact]
+    public void Recipients_are_the_ticked_peers_or_the_open_conversation_never_both()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        Assert.Equal(["node-a"], vm.Recipients.Select(p => p.NodeId));
+        Assert.Equal("To: Alice", vm.ToLine);
+
+        vm.ToggleRecipientCommand.Execute(vm.Peers.Single(p => p.NodeId == "node-b"));
+        Assert.Equal(["node-b"], vm.Recipients.Select(p => p.NodeId));
+        Assert.Equal("To: Bob", vm.ToLine);
+
+        vm.ToggleRecipientCommand.Execute(vm.Peers.Single(p => p.NodeId == "node-a"));
+        Assert.Equal(["node-a", "node-b"], vm.Recipients.Select(p => p.NodeId).OrderBy(n => n));
+        Assert.Equal("To: Alice, Bob", vm.ToLine);
+    }
+
+    [AvaloniaFact]
+    public void Picked_files_are_staged_as_removable_chips_and_sent_only_on_send()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        var file = Path.GetTempFileName();
+        try
+        {
+            Assert.False(vm.SendCommand.CanExecute(null));
+
+            vm.StagePaths([file]);
+            Assert.True(vm.HasPendingAttachments);
+            Assert.True(vm.SendCommand.CanExecute(null));
+            Assert.Equal(0, chat.OfferedFiles.Count);
+
+            vm.SendCommand.Execute(null);
+            Assert.Equal([file], chat.OfferedFiles.Select(f => f.Path));
+            Assert.False(vm.HasPendingAttachments);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Staged_chips_are_parked_per_conversation_and_restored_on_return()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        var file = Path.GetTempFileName();
+        try
+        {
+            vm.StagePaths([file]);
+
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+            Assert.False(vm.HasPendingAttachments);
+
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+            Assert.True(vm.HasPendingAttachments);
+            Assert.Equal(file, vm.PendingAttachments.Single().Path);
+
+            vm.RemoveAttachmentCommand.Execute(vm.PendingAttachments.Single());
+            Assert.False(vm.HasPendingAttachments);
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+            Assert.False(vm.HasPendingAttachments);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     private static MainViewModel CreateViewModel(RecordingChat chat) => new(chat, new AppSettings());
 
     private static MainWindow CreateWindow(MainViewModel vm)
@@ -656,6 +743,8 @@ public class MainWindowTests
         public AppSettings Settings { get; } = new();
 
         public List<string> MarkedRead { get; } = [];
+
+        public List<(string Peer, string Path)> OfferedFiles { get; } = [];
 
         public event EventHandler<PeerChange>? PeerChanged;
         public event EventHandler<ChatMessage>? MessageReceived;
@@ -747,13 +836,19 @@ public class MainWindowTests
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+            IEnumerable<string> paths, CancellationToken ct = default)
+        {
+            foreach (var peer in peerNodeIds)
+                foreach (var path in paths)
+                    OfferedFiles.Add((peer, path));
+            return Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+        }
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
         public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -855,6 +950,7 @@ public class MainWindowTests
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(LanMessenger.Core.AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

@@ -616,4 +616,54 @@ public class TransferTests
         var result = await failed.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Contains("did not respond", result.Error, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task An_offer_that_cannot_be_delivered_fails_with_a_reason_instead_of_staying_offered()
+    {
+        // When the connection or hub call fails, the sender must see the offer fail with a reason,
+        // never a silent "offered" card. SendFilesAsync itself now reports and returns the offer.
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "undelivered.txt");
+        await CreateFileAsync(source, 1024);
+
+        var peer = a.Peers.Find(b.Self.NodeId)!;
+        await a.StopAsync(); // the sender's own hub is gone: the offer cannot reach anyone
+
+        var failed = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.State == "failed" && !string.IsNullOrEmpty(p.Error))
+                failed.TrySetResult(p);
+        };
+
+        var offer = await a.Transfers.SendFilesAsync(peer, [source]);
+        Assert.NotNull(offer);
+        var result = await failed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Contains("deliver", result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task The_sender_can_cancel_an_offered_transfer_and_the_receiver_sees_it_cancelled()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "cancel-me.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var receiverCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "cancelled")
+                receiverCancelled.TrySetResult(p);
+        };
+
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+
+        var result = await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(result.IsIncoming);
+    }
 }

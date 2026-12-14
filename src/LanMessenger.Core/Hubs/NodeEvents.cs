@@ -10,10 +10,13 @@ public sealed class NodeEvents
     public event EventHandler<FileOfferDto>? FileOfferReceived;
     public event EventHandler<FileOfferResponse>? FileOfferAnswered;
     public event EventHandler<TransferStatus>? TransferStatusReceived;
+    public event EventHandler<(Guid TransferId, string FromNodeId)>? TransferCancelled;
 
     internal void RaiseMessage(MessageEnvelope envelope) => MessageReceived?.Invoke(this, envelope);
     internal void RaiseState(MessageStateChanged change) => MessageStateChanged?.Invoke(this, change);
     internal void RaiseOffer(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);
     internal void RaiseAnswer(FileOfferResponse response) => FileOfferAnswered?.Invoke(this, response);
     internal void RaiseTransferStatus(TransferStatus status) => TransferStatusReceived?.Invoke(this, status);
+    internal void RaiseTransferCancelled(Guid transferId, string fromNodeId) =>
+        TransferCancelled?.Invoke(this, (transferId, fromNodeId));
 }

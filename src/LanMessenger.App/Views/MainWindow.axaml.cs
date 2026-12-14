@@ -184,7 +184,7 @@ public partial class MainWindow : Window
             AllowMultiple = true
         });
         var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Cast<string>().ToList();
-        await _viewModel.SendFilesAsync(paths);
+        _viewModel.StagePaths(paths);
     }
 
     private async void OnAttachFolderClick(object? sender, RoutedEventArgs e)
@@ -197,7 +197,7 @@ public partial class MainWindow : Window
             AllowMultiple = false
         });
         var paths = folders.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Cast<string>().ToList();
-        await _viewModel.SendFilesAsync(paths);
+        _viewModel.StagePaths(paths);
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
@@ -216,7 +216,7 @@ public partial class MainWindow : Window
             .Cast<string>()
             .ToList() ?? [];
         e.Handled = true;
-        await _viewModel.SendFilesAsync(paths);
+        _viewModel.StagePaths(paths);
     }
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)

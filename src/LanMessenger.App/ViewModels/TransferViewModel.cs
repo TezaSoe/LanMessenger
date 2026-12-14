@@ -31,6 +31,12 @@ public partial class TransferViewModel : ObservableObject
     public string PeerNodeId { get; }
     public bool IsIncoming { get; }
 
+    /// <summary>Where a failed outgoing offer can be re-sent from; null for incoming or non-file items.</summary>
+    public string? RetryPath { get; init; }
+
+    /// <summary>Who a failed outgoing offer goes back to on Retry.</summary>
+    public string? RetryPeerNodeId { get; init; }
+
     /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
     public string Sender => IsIncoming ? PeerName : "You";
 
@@ -102,7 +108,11 @@ public partial class TransferViewModel : ObservableObject
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
     public bool IsOfferPending => IsIncoming && State == "offered";
     public bool CanCancel => IsIncoming && State is "offered" or "downloading";
+    /// <summary>Outgoing items can be pulled back while offered or in progress.</summary>
+    public bool CanCancelOutgoing => !IsIncoming && State is "offered" or "downloading";
     public bool CanResume => IsIncoming && State is "cancelled" or "failed";
+    /// <summary>A failed offer can be sent again to the same peer.</summary>
+    public bool CanRetryOutgoing => !IsIncoming && State == "failed" && RetryPath is not null;
     public string StateLabel => State switch
     {
         "offered" => IsIncoming ? "Waiting for your answer" : "Offered",
@@ -155,6 +165,24 @@ public partial class TransferViewModel : ObservableObject
     {
         _chat.CancelTransfer(TransferId);
         State = "cancelled";
+    }
+
+    /// <summary>Sender-side cancel: asks the core to pull the offer back, then marks the card cancelled.</summary>
+    [RelayCommand]
+    private async Task CancelOutgoingAsync()
+    {
+        await _chat.CancelOutgoingTransferAsync(TransferId);
+        State = "cancelled";
+    }
+
+    /// <summary>Sends a failed offer again, to the same peer and paths.</summary>
+    [RelayCommand]
+    private async Task RetryOutgoingAsync()
+    {
+        if (RetryPath is null || RetryPeerNodeId is null)
+            return;
+        State = "downloading";
+        await _chat.SendFilesAsync([RetryPeerNodeId], [RetryPath]);
     }
 
     private static string FormatBytes(long value)

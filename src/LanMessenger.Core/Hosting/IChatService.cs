@@ -30,5 +30,6 @@ public interface IChatService
     Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default);
     Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default);
     void CancelTransfer(Guid transferId);
+    Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default);
     Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default);
 }
