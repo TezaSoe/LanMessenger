@@ -107,6 +107,9 @@ public sealed class MessengerHub : Hub
         EnsureSender(offer.FromNodeId);
         if (offer.Files.Count > 1000)
             throw new HubException("too many files");
+        _logger.LogInformation(
+            "Offer {TransferId} from {PeerNodeId} ({PeerName}) reached the hub: {Title} ({FileCount} file(s)).",
+            offer.TransferId, ConnectedNodeId, offer.FromName, offer.Title, offer.Files.Count);
         _events.RaiseOffer(offer);
         return Task.CompletedTask;
     }

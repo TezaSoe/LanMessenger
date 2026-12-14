@@ -46,11 +46,12 @@ public sealed class StorageTests : IDisposable
         var factory = CreateFactory();
         await using (var db = await factory.CreateDbContextAsync())
         {
-            var pending = await db.Database.GetPendingMigrationsAsync();
-            Assert.Contains("20261214034702_InitialCreate", pending);
+            var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+            var initial = Assert.Single(pending);
+            Assert.EndsWith("_InitialCreate", initial);
             await db.Database.MigrateAsync();
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-            Assert.Contains("20261214034702_InitialCreate", await db.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(initial, Assert.Single(await db.Database.GetAppliedMigrationsAsync()));
             Assert.Equal(0, await db.Messages.CountAsync());
             Assert.Equal(0, await db.Transfers.CountAsync());
         }
@@ -230,6 +231,43 @@ public sealed class StorageTests : IDisposable
 
         await File.WriteAllTextAsync(Path.Combine(_directory, "settings.json"), "{ not json");
         Assert.Equal(new AppSettings().GroupName, (await store.LoadAsync()).GroupName);
+    }
+
+    [Fact]
+    public async Task History_is_paged_newest_first_and_search_and_range_stay_in_one_conversation()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        var store = new EfMessageStore(factory);
+        var start = DateTimeOffset.UnixEpoch;
+        for (var i = 0; i < 250; i++)
+        {
+            await store.SaveMessageAsync(Message("peer", MessageState.Sent, at: start.AddMinutes(i),
+                text: $"message {i}"));
+        }
+        await store.SaveMessageAsync(Message("peer", MessageState.Sent, at: start.AddMinutes(-10),
+            text: "needle in peer"));
+        await store.SaveMessageAsync(Message("other", MessageState.Sent, at: start.AddMinutes(-11),
+            text: "needle elsewhere"));
+
+        var newest = await store.GetConversationPageAsync("peer", long.MaxValue, 100);
+        Assert.Equal(100, newest.Count);
+        Assert.Equal(start.AddMinutes(249), newest[^1].TimestampUtc);
+
+        var older = await store.GetConversationPageAsync("peer",
+            newest[0].TimestampUtc.ToUnixTimeMilliseconds(), 100);
+        Assert.Equal(100, older.Count);
+        Assert.True(older[^1].TimestampUtc < newest[0].TimestampUtc);
+
+        var found = await store.SearchAsync("needle", "peer", 50);
+        Assert.Single(found);
+        Assert.Contains("needle in peer", found[0].Text);
+        Assert.Equal(2, (await store.SearchAsync("needle", null, 50)).Count);
+
+        var range = await store.GetConversationRangeAsync("peer",
+            start.AddMinutes(9).ToUnixTimeMilliseconds(), start.AddMinutes(11).ToUnixTimeMilliseconds());
+        Assert.Equal([9, 10, 11], range.Select(m => int.Parse(m.Text.Split(' ')[^1])).ToArray());
     }
 
     private sealed class TestDbContextFactory(DbContextOptions<MessengerDbContext> options)

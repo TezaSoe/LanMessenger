@@ -102,6 +102,18 @@ public sealed class FileTransferService : IAsyncDisposable
             Offer = offer,
             DestinationRoot = _options.DownloadDirectory
         };
+
+        _logger.LogInformation(
+            "Offer {TransferId} from {PeerNodeId} ({PeerName}) received: {Title} ({FileCount} file(s)); " +
+            "stored against that sender's conversation.",
+            offer.TransferId, offer.FromNodeId, offer.FromName, offer.Title, offer.Files.Count);
+
+        // Persist the offer immediately. The timeline is rebuilt from these rows, so an offer that
+        // arrives while its conversation is closed (or after a restart) must not be dropped: it is
+        // keyed by the sender's node id, not by whichever conversation happens to be open.
+        if (_store is not null)
+            PersistSnapshot(offer, isIncoming: true, 0, "offered", null, null);
+
         OfferReceived?.Invoke(this, offer);
     }
 
@@ -157,7 +169,7 @@ public sealed class FileTransferService : IAsyncDisposable
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(paths[0]))
             : files.Count == 1
                 ? Path.GetFileName(files[0].FullPath)
-                : $"Files from {_options.UserName}";
+                : $"{files.Count} files";
 
         var offer = new FileOfferDto
         {
@@ -319,7 +331,11 @@ public sealed class FileTransferService : IAsyncDisposable
             return;
         }
 
-        var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName));
+        // Received files keep a stable, findable layout: <root>/<sender>/<receive date>/<name>.
+        // The date is the local receive date, and name conflicts are resolved inside that folder.
+        var receiveDate = _options.TimeProvider.GetLocalNow()
+            .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var destination = Path.Combine(incoming.DestinationRoot, SanitizeSegment(peer.UserName), receiveDate);
         Directory.CreateDirectory(destination);
         long totalReceived = 0;
         string? savedPath = null;
@@ -746,7 +762,7 @@ public sealed class FileTransferService : IAsyncDisposable
             }
             finally
             {
-                if (state is "completed" or "failed" or "cancelled" or "skipped" or "declined")
+                if (state is "completed" or "failed" or "cancelled" or "cancelledBySender" or "skipped" or "declined")
                     _lastStatusSent.TryRemove(offer.TransferId, out _);
             }
         });
@@ -759,7 +775,7 @@ public sealed class FileTransferService : IAsyncDisposable
             incoming.Offer.FromNodeId == args.FromNodeId)
         {
             incoming.Cancellation.Cancel();
-            Report(incoming.Offer, incoming.Offer.Title, 0, "cancelled", "Cancelled by the sender");
+            Report(incoming.Offer, incoming.Offer.Title, 0, "cancelledBySender", "Cancelled by the sender");
         }
     }
 

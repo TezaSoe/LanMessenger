@@ -25,6 +25,7 @@ public partial class MessageViewModel : ObservableObject
     public bool IsOutgoing => !Model.IsIncoming;
     public string Sender => IsIncoming ? Model.PeerName : "You";
     public string Time => Model.TimestampUtc.ToLocalTime().ToString("HH:mm");
+    public DateTime LocalDate => Model.TimestampUtc.ToLocalTime().Date;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText))]

@@ -55,6 +55,8 @@ namespace LanMessenger.Core.Storage.Migrations
 
                     b.HasIndex("State");
 
+                    b.HasIndex("PeerNodeId", "TimestampUnixMs");
+
                     b.HasIndex("LocalNodeId", "PeerNodeId", "TimestampUnixMs");
 
                     b.ToTable("Messages", (string)null);

@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace LanMessenger.Core.Storage.Migrations
 {
     [DbContext(typeof(MessengerDbContext))]
-    [Migration("20261214034702_InitialCreate")]
+    [Migration("20261214092019_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -57,6 +57,8 @@ namespace LanMessenger.Core.Storage.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("State");
+
+                    b.HasIndex("PeerNodeId", "TimestampUnixMs");
 
                     b.HasIndex("LocalNodeId", "PeerNodeId", "TimestampUnixMs");
 

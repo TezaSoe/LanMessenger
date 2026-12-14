@@ -30,4 +30,7 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="LanMessenger.App.Tests" />
+  </ItemGroup>
 </Project>

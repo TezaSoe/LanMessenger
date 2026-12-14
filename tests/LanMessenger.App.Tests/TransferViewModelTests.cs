@@ -52,6 +52,19 @@ public class TransferViewModelTests
     }
 
     [AvaloniaFact]
+    public void A_received_transfer_cancelled_by_the_sender_says_so_and_is_not_declined()
+    {
+        using var chat = new TestChat();
+        var transfer = new TransferViewModel(chat, Guid.NewGuid(), "photo.jpg", "Alice", "node-a",
+            incoming: true, DateTimeOffset.Now);
+
+        transfer.State = "cancelledBySender";
+
+        Assert.Equal("Cancelled by the sender", transfer.StateLabel);
+        Assert.True(transfer.CanResume);
+    }
+
+    [AvaloniaFact]
     public void A_completed_file_kept_beside_another_can_be_shown_in_folder()
     {
         // "Keep both" saves "report (1).txt"; the card used to point at the folder, report the file

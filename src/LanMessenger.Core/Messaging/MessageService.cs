@@ -155,6 +155,18 @@ public sealed class MessageService : IAsyncDisposable
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         _store.GetConversationAsync(peerNodeId, 500, ct);
 
+    public Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before, int limit,
+        CancellationToken ct = default) =>
+        _store.GetConversationPageAsync(peerNodeId, before.ToUnixTimeMilliseconds(), limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null, int limit = 200,
+        CancellationToken ct = default) =>
+        _store.SearchAsync(query, peerNodeId, limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct = default) =>
+        _store.GetConversationRangeAsync(peerNodeId, from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), ct);
+
     private async Task DeliverAsync(ChatMessage message, PeerInfo peer, CancellationToken ct)
     {
         if (!_inFlight.TryAdd(message.Id, 0))

@@ -1,6 +1,7 @@
 using System.Collections.Specialized;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
@@ -14,12 +15,16 @@ public partial class MainWindow : Window
     private ScrollViewer? _scroll;
     private bool _openConversationAtTheEnd;
     private bool _followingBottom = true;
+    private bool _loadingOlder;
 
     public MainWindow()
     {
         InitializeComponent();
         Activated += (_, _) => _viewModel?.SetWindowActive(true);
         Deactivated += (_, _) => _viewModel?.SetWindowActive(false);
+        ExportFrom.SelectedDate = DateTimeOffset.Now.AddDays(-30);
+        ExportTo.SelectedDate = DateTimeOffset.Now;
+        JumpDate.SelectedDate = DateTimeOffset.Now;
     }
 
     public void AttachViewModel(MainViewModel viewModel)
@@ -82,6 +87,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (e.OffsetDelta.Y < 0 && _scroll.Offset.Y <= 2)
+            _ = LoadOlderAsync();
+
         if (e.OffsetDelta.Y != 0 || e.ViewportDelta.Y != 0)
             _followingBottom = AtBottom();
         if (_followingBottom)
@@ -118,6 +126,71 @@ public partial class MainWindow : Window
     }
 
     private void ShowNewMessages(bool show) => NewMessagesButton.IsVisible = show;
+
+    private async Task LoadOlderAsync()
+    {
+        if (_loadingOlder || _scroll is null || _viewModel is null || !_viewModel.CanLoadOlder ||
+            _scroll.Offset.Y > 4)
+            return;
+
+        _loadingOlder = true;
+        var oldExtent = _scroll.Extent.Height;
+        try
+        {
+            if (!await _viewModel.LoadOlderAsync())
+                return;
+            // Wait for layout to realize the prepended rows, then shift by the height they added:
+            // the reader keeps looking at the same message instead of jumping to the top.
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                static () => { }, Avalonia.Threading.DispatcherPriority.Loaded);
+            var added = _scroll.Extent.Height - oldExtent;
+            if (added > 0)
+                _scroll.Offset = new Avalonia.Vector(_scroll.Offset.X, _scroll.Offset.Y + added);
+        }
+        finally
+        {
+            _loadingOlder = false;
+        }
+    }
+
+    private async void JumpToDate_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || JumpDate.SelectedDate is not { } date)
+            return;
+        await _viewModel.JumpToDateAsync(date);
+        ScrollToEnd();
+    }
+
+    private async void ExportTxt_Click(object? sender, RoutedEventArgs e) => await ExportAsync(csv: false);
+
+    private async void ExportCsv_Click(object? sender, RoutedEventArgs e) => await ExportAsync(csv: true);
+
+    private async Task ExportAsync(bool csv)
+    {
+        if (_viewModel?.SelectedPeer is null || StorageProvider is null)
+            return;
+
+        var from = ExportFrom.SelectedDate ?? DateTimeOffset.Now.AddDays(-30);
+        var to = ExportTo.SelectedDate ?? DateTimeOffset.Now;
+        var extension = csv ? "csv" : "txt";
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export conversation",
+            SuggestedFileName = $"conversation-{_viewModel.SelectedPeer.Name}-{DateTime.Now:yyyy-MM-dd}.{extension}",
+            DefaultExtension = extension,
+            FileTypeChoices =
+            [
+                new FilePickerFileType(csv ? "CSV" : "Text") { Patterns = [$"*.{extension}"] }
+            ]
+        });
+        if (file is null)
+            return;
+
+        var text = await _viewModel.BuildExportAsync(from, to, csv);
+        await using var stream = await file.OpenWriteAsync();
+        await using var writer = new StreamWriter(stream);
+        await writer.WriteAsync(text);
+    }
 
     private void OnNewMessagesClick(object? sender, RoutedEventArgs e) => ScrollToEnd();
 
@@ -229,6 +302,40 @@ public partial class MainWindow : Window
             e.Cancel = true;
             Hide();
         }
+    }
+
+    private async void CopyMessage_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { CommandParameter: MessageViewModel message })
+            await CopyTextAsync(message.Text);
+    }
+
+    private async void CopySelected_Click(object? sender, RoutedEventArgs e) =>
+        await CopySelectedAsync();
+
+    private async void OnMessageListKeyDown(object? sender, KeyEventArgs e)
+    {
+        var copyModifier = e.KeyModifiers.HasFlag(KeyModifiers.Control) ||
+                           e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+        if (e.Key != Key.C || !copyModifier)
+            return;
+        e.Handled = true;
+        await CopySelectedAsync();
+    }
+
+    private async Task CopySelectedAsync()
+    {
+        var selected = MessageList.SelectedItems?.Cast<object>().ToList() ?? [];
+        await CopyTextAsync(MainViewModel.ClipboardText(selected));
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+            await clipboard.SetTextAsync(text);
     }
 
     public void ShowStartupError(Exception exception, int? port = null)

@@ -57,6 +57,11 @@ namespace LanMessenger.Core.Storage.Migrations
                 columns: new[] { "LocalNodeId", "PeerNodeId", "TimestampUnixMs" });
 
             migrationBuilder.CreateIndex(
+                name: "IX_Messages_PeerNodeId_TimestampUnixMs",
+                table: "Messages",
+                columns: new[] { "PeerNodeId", "TimestampUnixMs" });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Messages_State",
                 table: "Messages",
                 column: "State");

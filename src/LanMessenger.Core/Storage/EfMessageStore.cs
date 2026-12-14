@@ -32,6 +32,7 @@ public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> opti
             entity.Property(m => m.Text).IsRequired();
             entity.Property(m => m.State).HasConversion<int>();
             entity.HasIndex(m => new { m.LocalNodeId, m.PeerNodeId, m.TimestampUnixMs });
+            entity.HasIndex(m => new { m.PeerNodeId, m.TimestampUnixMs });
             entity.HasIndex(m => m.State);
         });
 
@@ -115,6 +116,47 @@ public sealed class EfMessageStore(IDbContextFactory<MessengerDbContext> factory
             .Take(limit)
             .ToListAsync(ct).ConfigureAwait(false);
         records.Reverse();
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, long beforeUnixMs, int limit,
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Messages
+            .Where(m => m.PeerNodeId == peerNodeId && m.TimestampUnixMs < beforeUnixMs)
+            .OrderByDescending(m => m.TimestampUnixMs)
+            .Take(limit)
+            .ToListAsync(ct).ConfigureAwait(false);
+        records.Reverse();
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> SearchAsync(string query, string? peerNodeId, int limit,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return [];
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var rows = db.Messages.Where(m => EF.Functions.Like(m.Text, $"%{query}%"));
+        if (!string.IsNullOrEmpty(peerNodeId))
+            rows = rows.Where(m => m.PeerNodeId == peerNodeId);
+        var records = await rows
+            .OrderByDescending(m => m.TimestampUnixMs)
+            .Take(limit)
+            .ToListAsync(ct).ConfigureAwait(false);
+        records.Reverse();
+        return records.Select(ToModel).ToList();
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, long fromUnixMs, long toUnixMs,
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var records = await db.Messages
+            .Where(m => m.PeerNodeId == peerNodeId && m.TimestampUnixMs >= fromUnixMs && m.TimestampUnixMs <= toUnixMs)
+            .OrderBy(m => m.TimestampUnixMs)
+            .ToListAsync(ct).ConfigureAwait(false);
         return records.Select(ToModel).ToList();
     }
 

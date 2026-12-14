@@ -20,6 +20,19 @@ public interface IChatService
 
     Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default);
+
+    /// <summary>Older page for scroll-up paging; the fake in tests may fall back to the whole history.</summary>
+    Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before, int limit,
+        CancellationToken ct = default) =>
+        GetConversationAsync(peerNodeId, ct);
+
+    Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null, int limit = 200,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
+    Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct = default) =>
+        GetConversationAsync(peerNodeId, ct);
     Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default);
     Task RetryPendingAsync(CancellationToken ct = default);
     Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default);

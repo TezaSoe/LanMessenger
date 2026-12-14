@@ -109,7 +109,8 @@ public class TransferTimeoutTests
         var progress = await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal("completed", progress.State);
         Assert.Null(progress.Error);
-        var saved = Path.Combine(harness.Options.DownloadDirectory, "Alice", "file.bin");
+        var saved = Path.Combine(harness.Options.DownloadDirectory, "Alice",
+            harness.Clock.GetLocalNow().ToString("yyyy-MM-dd"), "file.bin");
         Assert.True(File.Exists(saved));
         Assert.Equal(payload.Bytes, await File.ReadAllBytesAsync(saved));
     }

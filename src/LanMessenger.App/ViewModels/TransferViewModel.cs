@@ -110,7 +110,7 @@ public partial class TransferViewModel : ObservableObject
     public bool CanCancel => IsIncoming && State is "offered" or "downloading";
     /// <summary>Outgoing items can be pulled back while offered or in progress.</summary>
     public bool CanCancelOutgoing => !IsIncoming && State is "offered" or "downloading";
-    public bool CanResume => IsIncoming && State is "cancelled" or "failed";
+    public bool CanResume => IsIncoming && State is "cancelled" or "cancelledBySender" or "failed";
     /// <summary>A failed offer can be sent again to the same peer.</summary>
     public bool CanRetryOutgoing => !IsIncoming && State == "failed" && RetryPath is not null;
     public string StateLabel => State switch
@@ -122,6 +122,7 @@ public partial class TransferViewModel : ObservableObject
         "completed" => "Completed",
         "skipped" => "Skipped",
         "cancelled" => "Cancelled",
+        "cancelledBySender" => "Cancelled by the sender",
         "failed" => "Failed",
         _ => State
     };

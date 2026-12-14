@@ -195,6 +195,18 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Messaging.GetConversationAsync(peerNodeId, ct);
 
+    public Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before, int limit,
+        CancellationToken ct = default) =>
+        Messaging.GetConversationPageAsync(peerNodeId, before, limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null, int limit = 200,
+        CancellationToken ct = default) =>
+        Messaging.SearchMessagesAsync(query, peerNodeId, limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct = default) =>
+        Messaging.GetConversationRangeAsync(peerNodeId, from, to, ct);
+
     /// <summary>Persisted transfers for a peer's timeline, oldest first.</summary>
     public async Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default)
     {

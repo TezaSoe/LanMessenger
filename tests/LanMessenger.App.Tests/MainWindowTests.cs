@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
+using LanMessenger.Core.Models;
 using LanMessenger.Core;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Hubs;
@@ -12,6 +13,7 @@ using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
 using LanMessenger.Core.Storage;
 using System.Reflection;
+using Avalonia.Threading;
 using Xunit;
 
 namespace LanMessenger.App.Tests;
@@ -619,6 +621,78 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public void Conversation_history_gets_Today_and_Yesterday_separators_with_HH_mm_times()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        chat.Deliver(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "older",
+            TimestampUtc = DateTimeOffset.Now.AddDays(-1), State = MessageState.Read, IsIncoming = true
+        });
+        chat.Deliver(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "newest",
+            TimestampUtc = DateTimeOffset.Now, State = MessageState.Read, IsIncoming = true
+        });
+
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+
+        var separators = vm.Timeline.OfType<DateSeparatorViewModel>().Select(s => s.Label).ToList();
+        Assert.Equal(["Yesterday", "Today"], separators);
+        var newest = vm.Timeline.OfType<MessageViewModel>().Last();
+        Assert.Equal(DateTime.Now.ToString("HH:mm"), newest.Time);
+    }
+
+    [AvaloniaFact]
+    public void Copying_one_message_gives_its_text_and_several_give_name_time_lines()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var first = new MessageViewModel(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "Hello",
+            TimestampUtc = new DateTimeOffset(2026, 12, 14, 9, 5, 0, TimeSpan.Zero),
+            State = MessageState.Read, IsIncoming = true
+        }, chat);
+        var second = new MessageViewModel(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "Second",
+            TimestampUtc = new DateTimeOffset(2026, 12, 14, 9, 6, 0, TimeSpan.Zero),
+            State = MessageState.Sent
+        }, chat);
+
+        Assert.Equal("Hello", MainViewModel.ClipboardText([first]));
+        Assert.Equal(
+            $"Alice {first.Time}: Hello{Environment.NewLine}You {second.Time}: Second",
+            MainViewModel.ClipboardText([first, second]));
+        Assert.Equal("", MainViewModel.ClipboardText([]));
+    }
+
+    [AvaloniaFact]
+    public void Ticking_a_peer_checkbox_directly_refreshes_the_To_line()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var peer = vm.Peers.Single();
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        // The To: checkbox writes IsSelected directly (two-way binding), not the toggle command.
+        peer.IsSelected = true;
+
+        Assert.Contains(nameof(MainViewModel.ToLine), changed);
+        Assert.Equal("To: Alice", vm.ToLine);
+
+        peer.IsSelected = false;
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+    }
+
+    [AvaloniaFact]
     public void Picked_files_are_staged_as_removable_chips_and_sent_only_on_send()
     {
         var chat = new RecordingChat();
@@ -952,5 +1026,48 @@ public class MainWindowTests
         public void CancelTransfer(Guid transferId) { }
         public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(LanMessenger.Core.AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+    }
+}
+
+public class AppExitTests
+{
+    [AvaloniaFact]
+    public async Task Exit_command_runs_the_graceful_shutdown_sequence_once_before_closing_the_lifetime()
+    {
+        var app = new App();
+        var steps = new List<string>();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetimeCloseCalls = 0;
+
+        app.ExitActionOverride = () => lifetimeCloseCalls++;
+        app.ShutdownWorkOverride = () =>
+        {
+            steps.Add("stop discovery");
+            steps.Add("stop hub");
+            return gate.Task;
+        };
+
+        try
+        {
+            app.ExitApplication();
+            app.ExitApplication(); // a second request (menu + tray + OS) must coalesce, not run twice
+
+            Assert.NotNull(app.ShutdownTask);
+            Assert.False(app.ShutdownTask!.IsCompleted);
+            Assert.Equal(0, lifetimeCloseCalls);
+
+            gate.SetResult();
+            await app.ShutdownTask;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(["stop discovery", "stop hub"], steps);
+            Assert.True(app.ShutdownComplete);
+            Assert.Equal(1, lifetimeCloseCalls);
+        }
+        finally
+        {
+            app.ExitActionOverride = null;
+            app.ShutdownWorkOverride = null;
+        }
     }
 }

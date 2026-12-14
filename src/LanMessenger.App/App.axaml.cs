@@ -28,6 +28,19 @@ public partial class App : Application
     private MessagePopupWindow? _popup;
     private bool _shutdownStarted;
     private bool _shutdownComplete;
+    private Task? _shutdownTask;
+
+    /// <summary>Test seam: what the Exit command does to close the lifetime instead of the real desktop.</summary>
+    internal Action? ExitActionOverride { get; set; }
+
+    /// <summary>Test seam: replaces the node/discovery teardown so the test can observe the sequence.</summary>
+    internal Func<Task>? ShutdownWorkOverride { get; set; }
+
+    internal Task? ShutdownTask => _shutdownTask;
+    internal bool ShutdownComplete => _shutdownComplete;
+
+    /// <summary>The whole exit must stay short: the BYE burst plus a stopped hub, never a hang.</summary>
+    private static readonly TimeSpan ShutdownGracePeriod = TimeSpan.FromSeconds(5);
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -92,7 +105,7 @@ public partial class App : Application
             var node = await MessengerNode.CreateAsync(options, store);
             _node = node;
 
-            var viewModel = new MainViewModel(node, settings);
+            var viewModel = new MainViewModel(node, settings, logger: _activationLogger);
             viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
             viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
 
@@ -120,7 +133,7 @@ public partial class App : Application
                 if (_shutdownComplete)
                     return;
                 e.Cancel = true;
-                _ = ShutdownAsync(desktop);
+                RequestShutdown(() => desktop.Shutdown());
             };
             desktop.Exit += (_, _) =>
             {
@@ -144,52 +157,48 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// One ordered, bounded teardown: detach activation, stop discovery (timers, then one BYE),
+    /// Every explicit exit (menu Exit, tray Quit, ⌘Q, the IPC Shutdown command, an OS shutdown request)
+    /// comes through here. Avalonia's <c>Shutdown()</c> force-closes the lifetime without raising
+    /// <c>ShutdownRequested</c>, which is why the BYE burst and hub stop never used to run.
+    /// </summary>
+    private void RequestShutdown(Action closeLifetime)
+    {
+        if (_shutdownComplete)
+        {
+            closeLifetime();
+            return;
+        }
+
+        _shutdownTask ??= ShutdownAsync(closeLifetime);
+    }
+
+    /// <summary>
+    /// One ordered, bounded teardown: detach activation, stop discovery (timers, then the BYE burst),
     /// dispose the hub/host, then release the IPC server and the lock. Only then is the lifetime
     /// allowed to close, so no timer or socket is left running during process exit.
     /// </summary>
-    private async Task ShutdownAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    private async Task ShutdownAsync(Action closeLifetime)
     {
         if (_shutdownStarted)
             return;
         _shutdownStarted = true;
         var log = _activationLogger;
-        log?.LogInformation("Shutdown: requested.");
+        log?.LogInformation("Shutdown: requested; starting the graceful exit sequence.");
 
         if (_tray is not null)
             _tray.IsVisible = false;
         _tray = null;
 
-        var work = Task.Run(async () =>
-        {
-            _activationSubscription?.Dispose();
-            _activationSubscription = null;
-            log?.LogInformation("Shutdown: activation and reopen handling detached.");
-
-            if (_node is not null)
-            {
-                await _node.DisposeAsync().ConfigureAwait(false);
-                _node = null;
-                log?.LogInformation("Shutdown: node disposed; discovery, hub and host are stopped.");
-            }
-
-            if (_instanceServer is not null)
-            {
-                await _instanceServer.DisposeAsync().ConfigureAwait(false);
-                _instanceServer = null;
-                log?.LogInformation("Shutdown: instance server stopped.");
-            }
-
-            _instanceLock?.Dispose();
-            _instanceLock = null;
-            log?.LogInformation("Shutdown: instance lock released.");
-        });
+        var work = ShutdownWorkOverride is { } custom
+            ? custom()
+            : RunShutdownStepsAsync(log);
 
         // A shutdown step that never returns must not leave the app impossible to quit.
-        var finished = await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+        var finished = await Task.WhenAny(work, Task.Delay(ShutdownGracePeriod)).ConfigureAwait(false);
         if (finished != work)
         {
-            log?.LogWarning("Shutdown: still running after 10 s; closing the lifetime anyway.");
+            log?.LogWarning("Shutdown: still running after {Seconds:0} s; closing the lifetime anyway.",
+                ShutdownGracePeriod.TotalSeconds);
         }
         else if (work.IsFaulted)
         {
@@ -198,7 +207,41 @@ public partial class App : Application
 
         log?.LogInformation("Shutdown: complete; closing the application lifetime.");
         _shutdownComplete = true;
-        Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.Shutdown());
+
+        // Flush and close the file logger here: the process ends right after the lifetime closes, and
+        // the Exit handler alone was too late for buffered lines.
+        _activationLog?.Dispose();
+        _activationLog = null;
+
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            closeLifetime();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(closeLifetime);
+    }
+
+    private async Task RunShutdownStepsAsync(ILogger? log)
+    {
+        _activationSubscription?.Dispose();
+        _activationSubscription = null;
+        log?.LogInformation("Shutdown: activation and reopen handling detached.");
+
+        if (_node is not null)
+        {
+            await _node.DisposeAsync().ConfigureAwait(false);
+            _node = null;
+            log?.LogInformation("Shutdown: node disposed; discovery, hub and host are stopped.");
+        }
+
+        if (_instanceServer is not null)
+        {
+            await _instanceServer.DisposeAsync().ConfigureAwait(false);
+            _instanceServer = null;
+            log?.LogInformation("Shutdown: instance server stopped.");
+        }
+
+        _instanceLock?.Dispose();
+        _instanceLock = null;
+        log?.LogInformation("Shutdown: instance lock released.");
     }
 
     private static void ShowStartupError(IClassicDesktopStyleApplicationLifetime desktop, Exception exception,
@@ -272,7 +315,7 @@ public partial class App : Application
                 _ = Task.Run(async () =>
                 {
                     await Task.Delay(200);
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.Shutdown());
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => RequestShutdown(() => desktop.Shutdown()));
                 });
                 break;
         }
@@ -371,7 +414,7 @@ public partial class App : Application
             var show = new NativeMenuItem("Show Messenger");
             show.Click += (_, _) => ShowWindow(window, _activationLogger);
             var exit = new NativeMenuItem("Exit");
-            exit.Click += (_, _) => desktop.Shutdown();
+            exit.Click += (_, _) => RequestShutdown(() => desktop.Shutdown());
             menu.Items.Add(show);
             menu.Items.Add(new NativeMenuItemSeparator());
             menu.Items.Add(exit);
@@ -435,7 +478,13 @@ public partial class App : Application
 
     public void ExitApplication()
     {
+        if (ExitActionOverride is { } action)
+        {
+            RequestShutdown(action);
+            return;
+        }
+
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.Shutdown();
+            RequestShutdown(() => desktop.Shutdown());
     }
 }

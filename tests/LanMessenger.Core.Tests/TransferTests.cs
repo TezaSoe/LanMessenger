@@ -18,6 +18,7 @@ public class TransferTests
 
     private static string Destination(string root, string sender, string relative) =>
         Path.Combine(root, FileTransferService.SanitizeSegment(sender),
+            DateTime.Now.ToString("yyyy-MM-dd"),
             Path.Combine(relative.Split('/').Select(FileTransferService.SanitizeSegment).ToArray()));
 
     private static async Task<(TestCluster Cluster, Hosting.MessengerNode A, Hosting.MessengerNode B)> PairAsync()
@@ -65,6 +66,58 @@ public class TransferTests
     }
 
     [Fact]
+    public async Task Received_files_are_saved_under_the_local_receive_date()
+    {
+        await using var cluster = new TestCluster();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(
+            new DateTimeOffset(2026, 3, 4, 5, 6, 0, TimeSpan.Zero));
+        clock.SetLocalTimeZone(TimeZoneInfo.Utc);
+
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+
+        var source = Path.Combine(cluster.Root, "src", "dated.txt");
+        await CreateFileAsync(source, 128);
+        Assert.True(await TestCluster.WaitUntilAsync(() => b.Peers.Find(a.Self.NodeId) is not null));
+
+        var completed = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.State == "completed") completed.TrySetResult(p);
+        };
+
+        var offer = await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
+        Assert.NotNull(offer);
+        Assert.True(await b.Transfers.AcceptAsync(offer.TransferId));
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var expected = Path.Combine(b.Options.DownloadDirectory, "Alice", "2026-03-04", "dated.txt");
+        Assert.True(File.Exists(expected), $"expected the file under the receive-date folder: {expected}");
+    }
+
+    [Fact]
+    public async Task An_offer_for_a_conversation_that_is_not_open_is_stored_against_the_sender()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "report.txt");
+        await CreateFileAsync(source, 2048);
+
+        var offerTcs = new TaskCompletionSource<FileOfferDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.OfferReceived += (_, offer) => offerTcs.TrySetResult(offer);
+
+        // Bob never opens Alice's conversation and never accepts: the offer must still be kept.
+        await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
+        var offer = await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await b.GetTransfersAsync(a.Self.NodeId))
+                .Any(t => t.Id == offer.TransferId && t.State == "offered")));
+    }
+
+    [Fact]
     public async Task Folder_transfer_preserves_relative_structure()
     {
         var (cluster, a, b) = await PairAsync();
@@ -90,7 +143,7 @@ public class TransferTests
         await b.Transfers.AcceptAsync(offer.TransferId);
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
-        var root = Path.Combine(b.Options.DownloadDirectory, "Alice");
+        var root = Destination(b.Options.DownloadDirectory, "Alice", ".");
         Assert.True(File.Exists(Path.Combine(root, "photos", "one.jpg")));
         Assert.True(File.Exists(Path.Combine(root, "photos", "nested", "two.jpg")));
     }
@@ -282,7 +335,7 @@ public class TransferTests
         Assert.Equal("completed", done.State);
         Assert.True(File.Exists(expected));
         Assert.False(Directory.Exists(expected), "a single file must not be wrapped in a folder named like itself");
-        Assert.False(Directory.Exists(Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title)));
+        Assert.False(Directory.Exists(Destination(b.Options.DownloadDirectory, "Alice", offer.Title)));
     }
 
     [Fact]
@@ -657,7 +710,7 @@ public class TransferTests
         var receiverCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
         b.Transfers.ProgressChanged += (_, p) =>
         {
-            if (p.TransferId == offer.TransferId && p.State == "cancelled")
+            if (p.TransferId == offer.TransferId && p.State == "cancelledBySender")
                 receiverCancelled.TrySetResult(p);
         };
 
@@ -665,5 +718,6 @@ public class TransferTests
 
         var result = await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.True(result.IsIncoming);
+        Assert.Equal("Cancelled by the sender", result.Error);
     }
 }

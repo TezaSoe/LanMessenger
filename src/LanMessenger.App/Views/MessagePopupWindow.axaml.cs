@@ -34,14 +34,33 @@ public partial class MessagePopupWindow : Window
             Close();
     }
 
-    /// <summary>Keeps the popup in the bottom-right corner as rows come and go.</summary>
+    /// <summary>
+    /// Keeps the popup inside the work area (taskbar excluded) of the screen holding the main window,
+    /// at the bottom-right corner. Sizes are DIPs but positions are physical pixels, so they are
+    /// scaled by the screen's DPI factor before clamping — without that, a 125%/150% Windows
+    /// display pushed the popup partly off-screen over the taskbar.
+    /// </summary>
     private void Place()
     {
         var screen = Screens.ScreenFromWindow(_owner) ?? Screens.Primary;
         if (screen is null)
             return;
-        Position = new PixelPoint(
-            screen.WorkingArea.Right - (int)Width - 24,
-            screen.WorkingArea.Bottom - (int)Bounds.Height - 24);
+
+        var scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+        var widthDip = Bounds.Width > 0 ? Bounds.Width : Width;
+        var heightDip = Bounds.Height > 0 ? Bounds.Height : Height;
+        if (double.IsNaN(widthDip) || double.IsNaN(heightDip) || widthDip <= 0 || heightDip <= 0)
+            return;
+
+        var width = (int)Math.Ceiling(widthDip * scale);
+        var height = (int)Math.Ceiling(heightDip * scale);
+        var area = screen.WorkingArea;
+        const int margin = 24;
+
+        var x = area.Right - width - margin;
+        var y = area.Bottom - height - margin;
+        x = Math.Clamp(x, area.X, Math.Max(area.X, area.Right - width));
+        y = Math.Clamp(y, area.Y, Math.Max(area.Y, area.Bottom - height));
+        Position = new PixelPoint(x, y);
     }
 }

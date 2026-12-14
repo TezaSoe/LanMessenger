@@ -8,6 +8,7 @@ using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
+using Microsoft.Extensions.Logging;
 
 namespace LanMessenger.App.ViewModels;
 
@@ -19,11 +20,14 @@ public partial class MainViewModel : ObservableObject
     private readonly Dictionary<string, PeerViewModel> _peerIndex = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
     private readonly Dictionary<Guid, TransferViewModel> _transferIndex = new();
+    private readonly Microsoft.Extensions.Logging.ILogger? _logger;
 
-    public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null)
+    public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
+        _logger = logger;
         Settings = settings;
 
         _chat.PeerChanged += OnPeerChanged;
@@ -147,6 +151,22 @@ public partial class MainViewModel : ObservableObject
     public bool ShowEmptyConversation => HasConversation && Timeline.Count == 0;
 
     /// <summary>The peers the next message or file will go to, shown as the To: line.</summary>
+    /// <summary>
+    /// Clipboard text for Copy and Copy all selected: one message copies its text, several copy one
+    /// "name time: text" line each (transfers and separators are not messages, so they are skipped).
+    /// </summary>
+    public static string ClipboardText(IEnumerable<object> items)
+    {
+        var messages = items.OfType<MessageViewModel>().ToList();
+        return messages.Count switch
+        {
+            0 => "",
+            1 => messages[0].Text,
+            _ => string.Join(Environment.NewLine,
+                messages.Select(m => $"{m.Sender} {m.Time}: {m.Text}"))
+        };
+    }
+
     public string ToLine
     {
         get
@@ -380,7 +400,12 @@ public partial class MainViewModel : ObservableObject
 
     private void OnPeerPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(PeerViewModel.Unread) && PeerSort == "Unread")
+        if (e.PropertyName == nameof(PeerViewModel.IsSelected))
+        {
+            OnPropertyChanged(nameof(ToLine));
+            SendCommand.NotifyCanExecuteChanged();
+        }
+        else if (e.PropertyName == nameof(PeerViewModel.Unread) && PeerSort == "Unread")
             ApplyPeerSort();
     }
 
@@ -437,6 +462,10 @@ public partial class MainViewModel : ObservableObject
         _transferIndex[offer.TransferId] = transfer;
         Transfers.Insert(0, transfer);
         HasTransfers = true;
+        _logger?.LogInformation(
+            "Offer {TransferId} from {PeerNodeId} became a timeline item in {Conversation}; open={Open}.",
+            offer.TransferId, offer.FromNodeId, offer.FromNodeId,
+            SelectedPeer is { } selected && selected.NodeId == offer.FromNodeId);
         if (SelectedPeer is { } peer && peer.NodeId == offer.FromNodeId)
             AddTransferToTimeline(transfer);
         OnPropertyChanged(nameof(ToLine));
@@ -469,7 +498,7 @@ public partial class MainViewModel : ObservableObject
         transfer.Error = progress.Error;
         if (progress.State == "failed" && !string.IsNullOrEmpty(progress.Error))
             StatusText = progress.Error;
-        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "failed")
+        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "failed")
             transfer.State = progress.State;
     });
 
@@ -487,16 +516,32 @@ public partial class MainViewModel : ObservableObject
             _ = LoadConversationAsync(value);
     }
 
+    /// <summary>Items loaded per page; older pages come in on scroll-up.</summary>
+    public const int HistoryPageSize = 100;
+
+    private long? _oldestLoadedUnixMs;
+
+    [ObservableProperty]
+    private string _searchText = "";
+
+    [ObservableProperty]
+    private bool _searchAllConversations;
+
+    public bool HasSearch => !string.IsNullOrWhiteSpace(SearchText);
+
+    partial void OnSearchTextChanged(string value) => OnPropertyChanged(nameof(HasSearch));
+
     private async Task LoadConversationAsync(PeerViewModel peer)
     {
-        var history = await _chat.GetConversationAsync(peer.NodeId);
+        var page = await _chat.GetConversationPageAsync(peer.NodeId, DateTimeOffset.MaxValue, HistoryPageSize);
         var transfers = await _chat.GetTransfersAsync(peer.NodeId);
         OnUi(() =>
         {
             Messages.Clear();
             _messageIndex.Clear();
             Timeline.Clear();
-            foreach (var message in history)
+            _oldestLoadedUnixMs = page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
+            foreach (var message in page)
                 AddOrUpdateMessage(message);
             foreach (var record in transfers)
             {
@@ -519,6 +564,128 @@ public partial class MainViewModel : ObservableObject
             // the receipt goes out now, or when the window is activated with this peer still selected.
             MarkConversationRead();
         });
+    }
+
+    /// <summary>Adds the next older page above the current timeline; scroll position is kept by the view.</summary>
+    public async Task<bool> LoadOlderAsync()
+    {
+        if (SelectedPeer is not { } peer || _oldestLoadedUnixMs is not { } before)
+            return false;
+
+        var page = await _chat.GetConversationPageAsync(peer.NodeId,
+            DateTimeOffset.FromUnixTimeMilliseconds(before), HistoryPageSize);
+        if (page.Count == 0)
+            return false;
+
+        OnUi(() =>
+        {
+            foreach (var message in page)
+                AddOrUpdateMessage(message);
+            _oldestLoadedUnixMs = page[0].TimestampUtc.ToUnixTimeMilliseconds();
+        });
+        return true;
+    }
+
+    public bool CanLoadOlder => SelectedPeer is not null && _oldestLoadedUnixMs is not null;
+
+    /// <summary>Searches the open conversation (or all of them) and shows the hits with date separators.</summary>
+    [RelayCommand]
+    private async Task SearchAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SearchText))
+            return;
+
+        var peerNodeId = SearchAllConversations ? null : SelectedPeer?.NodeId;
+        var hits = await _chat.SearchMessagesAsync(SearchText.Trim(), peerNodeId, 200);
+        OnUi(() =>
+        {
+            Messages.Clear();
+            _messageIndex.Clear();
+            Timeline.Clear();
+            _oldestLoadedUnixMs = null;
+            foreach (var hit in hits)
+                AddOrUpdateMessage(hit);
+            StatusText = hits.Count == 0 ? "No matches." : $"{hits.Count} match(es).";
+            OnPropertyChanged(nameof(ShowEmptyConversation));
+        });
+    }
+
+    /// <summary>Leaves search results and reloads the open conversation.</summary>
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        SearchText = "";
+        StatusText = "";
+        if (SelectedPeer is { } peer)
+            _ = LoadConversationAsync(peer);
+    }
+
+    /// <summary>Replaces the timeline with the page that ends on <paramref name="date"/>.</summary>
+    public async Task JumpToDateAsync(DateTimeOffset date)
+    {
+        if (SelectedPeer is not { } peer)
+            return;
+
+        var endExclusive = new DateTimeOffset(date.Date.AddDays(1), date.Offset);
+        var page = await _chat.GetConversationPageAsync(peer.NodeId, endExclusive, HistoryPageSize);
+        OnUi(() =>
+        {
+            Messages.Clear();
+            _messageIndex.Clear();
+            Timeline.Clear();
+            _oldestLoadedUnixMs = page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
+            foreach (var message in page)
+                AddOrUpdateMessage(message);
+            OnPropertyChanged(nameof(ShowEmptyConversation));
+        });
+    }
+
+    /// <summary>Plain-text or CSV export of one conversation over a date range (local dates, inclusive).</summary>
+    public async Task<string> BuildExportAsync(DateTimeOffset from, DateTimeOffset to, bool csv)
+    {
+        if (SelectedPeer is not { } peer)
+            return "";
+
+        var start = new DateTimeOffset(from.Date, from.Offset);
+        var end = new DateTimeOffset(to.Date.AddDays(1).AddTicks(-1), to.Offset);
+        var messages = await _chat.GetConversationRangeAsync(peer.NodeId, start, end);
+
+        var builder = new System.Text.StringBuilder();
+        if (csv)
+        {
+            builder.AppendLine("timestamp,from,text");
+            foreach (var message in messages)
+            {
+                var local = message.TimestampUtc.ToLocalTime();
+                var sender = message.IsIncoming ? message.PeerName : "You";
+                builder.Append(local.ToString("yyyy-MM-dd HH:mm:ss")).Append(',')
+                    .Append(Csv(sender)).Append(',')
+                    .Append(Csv(message.Text)).AppendLine();
+            }
+        }
+        else
+        {
+            foreach (var message in messages)
+            {
+                var local = message.TimestampUtc.ToLocalTime();
+                var sender = message.IsIncoming ? message.PeerName : "You";
+                builder.Append(local.ToString("yyyy-MM-dd HH:mm")).Append("  ")
+                    .Append(sender).Append(": ").AppendLine(message.Text);
+            }
+        }
+        return builder.ToString();
+
+        static string Csv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";
+    }
+
+    /// <summary>Today / Yesterday / yyyy-MM-dd for a local date.</summary>
+    public static string DateLabel(DateTime date)
+    {
+        if (date.Date == DateTime.Today)
+            return "Today";
+        if (date.Date == DateTime.Today.AddDays(-1))
+            return "Yesterday";
+        return date.ToString("yyyy-MM-dd");
     }
 
     private void AddOrUpdateMessage(ChatMessage message)
@@ -563,6 +730,20 @@ public partial class MainViewModel : ObservableObject
             index = i;
         }
         Timeline.Insert(index, item);
+
+        // Date separators ("Today", "Yesterday", yyyy-MM-dd) sit above the first item of each day.
+        var date = itemTime.Date;
+        var previousDate = index > 0
+            ? Timeline[index - 1] switch
+            {
+                MessageViewModel m => m.LocalDate,
+                TransferViewModel t => t.Timestamp.Date,
+                DateSeparatorViewModel s => s.Date,
+                _ => (DateTime?)null
+            }
+            : null;
+        if (previousDate != date)
+            Timeline.Insert(index, new DateSeparatorViewModel(date));
     }
 
     private void RefreshPeers()
@@ -576,6 +757,7 @@ public partial class MainViewModel : ObservableObject
                 continue;
             }
             var vm = new PeerViewModel(peer);
+            vm.PropertyChanged += OnPeerPropertyChanged;
             _peerIndex[peer.NodeId] = vm;
             Peers.Add(vm);
         }
@@ -608,4 +790,17 @@ public partial class MainViewModel : ObservableObject
         else
             Dispatcher.UIThread.Post(action);
     }
+}
+
+/// <summary>A "Today" / "Yesterday" / yyyy-MM-dd row in the timeline.</summary>
+public sealed class DateSeparatorViewModel
+{
+    public DateSeparatorViewModel(DateTime date)
+    {
+        Date = date.Date;
+        Label = MainViewModel.DateLabel(Date);
+    }
+
+    public DateTime Date { get; }
+    public string Label { get; }
 }

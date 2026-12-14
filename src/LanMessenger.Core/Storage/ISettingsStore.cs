@@ -16,6 +16,16 @@ public interface IMessageStore
     Task UpdateMessageStateAsync(Guid messageId, MessageState state, CancellationToken ct = default);
     Task<ChatMessage?> GetMessageAsync(Guid messageId, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, int limit = 500, CancellationToken ct = default);
+    /// <summary>Older page of one conversation: rows strictly before <paramref name="beforeUnixMs"/>, oldest first.</summary>
+    Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, long beforeUnixMs, int limit,
+        CancellationToken ct = default) =>
+        GetConversationAsync(peerNodeId, int.MaxValue, ct);
+    Task<IReadOnlyList<ChatMessage>> SearchAsync(string query, string? peerNodeId, int limit,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+    Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, long fromUnixMs, long toUnixMs,
+        CancellationToken ct = default) =>
+        GetConversationAsync(peerNodeId, int.MaxValue, ct);
     Task<IReadOnlyList<ChatMessage>> GetRecentAsync(int limit = 200, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetPendingAsync(CancellationToken ct = default);
     Task DeleteMessageAsync(Guid messageId, CancellationToken ct = default);
