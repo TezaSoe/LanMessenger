@@ -11,12 +11,12 @@ machines and a release run on GitHub-hosted runners.
 ## Layout
 
 - `legacy/` — the original WPF/.NET Framework 4.5.2 app, moved here unchanged for reference.
-- `src/Messenger.Core` (`net10.0`) — discovery, peer registry, hub + client connections,
+- `src/LanMessenger.Core` (`net10.0`) — discovery, peer registry, hub + client connections,
   messaging, file transfer, persistence, models. No UI references.
-- `src/Messenger.App` (`net10.0`, Avalonia) — desktop UI, MVVM with CommunityToolkit.Mvvm.
-- `tests/Messenger.Core.Tests` (xUnit) — in-process multi-node integration tests.
-- `tests/Messenger.App.Tests` (Avalonia.Headless + xUnit).
-- `Messenger.slnx`, `Directory.Packages.props` (central package versions), `dotnet-tools.json`.
+- `src/LanMessenger.App` (`net10.0`, Avalonia) — desktop UI, MVVM with CommunityToolkit.Mvvm.
+- `tests/LanMessenger.Core.Tests` (xUnit) — in-process multi-node integration tests.
+- `tests/LanMessenger.App.Tests` (Avalonia.Headless + xUnit).
+- `LanMessenger.slnx`, `Directory.Packages.props` (central package versions), `dotnet-tools.json`.
 
 ## Done
 
@@ -54,7 +54,7 @@ Phase 7 — packaging and CI (done in this tree):
 - macOS: `.app` bundle built on macOS only — `build/macos/Info.plist` (with
   `NSLocalNetworkUsageDescription`), `.icns` from `build/assets/messenger.png` via sips/iconutil,
   ad-hoc `codesign`, zipped with `ditto`. Elsewhere the osx RIDs are zipped as plain output.
-- Linux: tar.gz with `Messenger`, `Messenger.desktop` and `messenger.png`. Windows: zip.
+- Linux: tar.gz with `LanMessenger`, `LanMessenger.desktop` and `lanmessenger.png`. Windows: zip.
 - `.github/workflows/ci.yml`: build + test on Ubuntu/Windows/macOS on every push and PR;
   packaging matrix for the five RIDs on `v*` tags and manual runs, each uploaded as an artifact.
 - `README.md`: requirements, ports, run, two instances locally, publishing and Gatekeeper notes.
@@ -77,8 +77,8 @@ Phase 7 — before a real release:
 ## Build and test
 
 ```
-dotnet build Messenger.slnx
-dotnet test  Messenger.slnx
+dotnet build LanMessenger.slnx
+dotnet test  LanMessenger.slnx
 ```
 
 ## Rollback
@@ -89,16 +89,45 @@ the old solution layout.
 
 ## Roadmap (not now)
 
-1. Edit sent messages — sender can edit own messages; peers (including offline peers via the outbox)
-   receive the edit and show an 'edited' label.
-2. Screen share — share a screen or a window with one peer.
-3. Audio call — 1:1 voice call over the LAN.
-4. Video call — 1:1 video call (camera), later small group calls.
-5. Whiteboard — shared real-time drawing board in a conversation.
+Numbered in the order it should be built. Each item names what it depends on; nothing here is
+implemented yet.
 
-Notes for later: use the existing SignalR hub only for signaling (offer/answer/ICE, call invite/accept/reject/end)
-and WebRTC (e.g. SIPSorcery) for media peer-to-peer on the LAN; whiteboard strokes can go over SignalR.
-Each needs per-OS permissions (camera, microphone, macOS Screen Recording) and must respect the LAN key.
-Keep the hub protocol versioned and the message/conversation model open for new item types (edits, call log, board).
+1. Edit sent messages — the sender can edit their own messages; peers, including offline peers via the
+   outbox, receive the edit and the message shows an 'edited' label. Depends on: nothing new.
+2. Group chat — create named groups, add and remove members, group conversations with messages, receipts
+   and file/folder transfers to all members; groups sync between members and offline members catch up via
+   the outbox. Depends on: nothing new. Base for every group feature below (3, 5, 6, 8).
+3. Whiteboard — a shared real-time drawing board in a 1:1 or group conversation, strokes over SignalR.
+   Depends on: 2 for the group case; 1:1 can start without it.
+4. System audio recording — record calls and meetings held in other apps (Zoom, Teams, LINE, browser
+   calls) and anything the computer plays: capture the output stream via loopback (works with headphones,
+   no speaker needed) and mix in the microphone for the user's own voice; optionally capture a single app
+   (Windows process loopback, macOS 14.2+ Core Audio process taps / ScreenCaptureKit audio, Linux
+   PipeWire/PulseAudio monitor). Separate or mixed tracks; clear recording indicator. Recording other
+   people needs their consent, DRM audio may be blocked, and a call on a separate phone cannot be
+   captured. Depends on: nothing new.
+5. Audio call — 1:1 first, then group calls. The first WebRTC feature. Depends on: 2 for group calls.
+6. Screen share — 1:1 first, then share to a group. Depends on: 2 and 5.
+7. Screen recording — record the screen to a local file; reuses 6's capture code and needs the
+   screen-recording permission. Depends on: 6.
+8. Video call — 1:1 first, then group calls. Depends on: 2 and 5.
+9. Meeting recording — record our own calls (video and audio) locally; every participant sees a visible
+   "Recording" indicator and is told when it starts and stops. Depends on: 4, 7 and 8.
+
+Notes for later:
+
+- The SignalR hub is used only for signaling (offer/answer/ICE, invite/accept/reject/end); WebRTC (e.g.
+  SIPSorcery) carries media peer-to-peer on the LAN. Whiteboard strokes go over SignalR.
+- Group calls use an adaptive topology with no separate server: members advertise their capability
+  (wired/Wi-Fi, upload bandwidth, CPU, on battery) in heartbeats; small calls (2-3 people) use a mesh;
+  larger calls elect the best member as SFU/relay ("host-as-SFU"); very large calls split the load across
+  2-3 elected relays that connect to each other (cascaded SFU). Audio may stay mesh while video/screen go
+  through relays. Re-elect and migrate the relay without dropping the call when it leaves or is
+  overloaded. Phase 1: mesh + single host-as-SFU + migration; phase 2: capability scoring, automatic
+  switching and cascaded relays.
+- Each item needs its per-OS permissions (camera, microphone, macOS Screen Recording), must respect the
+  LAN key, and traffic must stay on the local network.
+- Keep the hub protocol versioned and the conversation model open for new item types (edits, groups,
+  call log, board, recordings) so the timeline renders them without a schema rewrite.
 
 The same list, with the reasoning, is in `docs/roadmap.md`.

@@ -47,7 +47,7 @@ broadcast or stop the app.
 
 ## Logs
 
-`logs/messenger-*.log` in the data folder, Information level for `Messenger.*` categories and
+`logs/messenger-*.log` in the data folder, Information level for `LanMessenger.*` categories and
 Warning for EF Core and ASP.NET request logs. Files roll at 10 MB and keep the newest 7. Logs contain
 peer names, addresses and errors — not message contents or keys.
 
