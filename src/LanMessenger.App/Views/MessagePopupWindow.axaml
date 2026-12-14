@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LanMessenger.App.ViewModels"
+        x:Class="LanMessenger.App.Views.MessagePopupWindow"
+        x:DataType="vm:NewMessagesViewModel"
+        Title="{Binding Title}" Width="400" SizeToContent="Height"
+        WindowStartupLocation="Manual" ShowInTaskbar="False" Topmost="True"
+        CanResize="False">
+  <StackPanel Margin="18" Spacing="10">
+    <!-- One sender: the simple layout. -->
+    <StackPanel Spacing="6" IsVisible="{Binding IsSimpleLayout}">
+      <TextBlock Text="{Binding SimpleRow.Sender}" FontWeight="Bold" FontSize="14"/>
+      <TextBlock Text="{Binding SimpleRow.LatestText}" TextWrapping="Wrap" MaxHeight="180"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+        <Button Content="Open" Classes="primary" Command="{Binding SimpleRow.OpenCommand}"/>
+        <Button Content="Dismiss" Command="{Binding DismissAllCommand}"/>
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Several senders: one row each, newest first. -->
+    <StackPanel Spacing="8" IsVisible="{Binding IsListLayout}">
+      <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="14"/>
+      <ItemsControl ItemsSource="{Binding Rows}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:NewMessageRowViewModel">
+            <Border Classes="card" Margin="0,0,0,6">
+              <Grid ColumnDefinitions="*,12,Auto">
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Text="{Binding Sender}" FontWeight="Bold"/>
+                  <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.7"/>
+                  <TextBlock Text="{Binding LatestText}" TextWrapping="Wrap" MaxLines="2"
+                             TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Button Grid.Column="2" Content="Open" Classes="primary" VerticalAlignment="Center"
+                        Command="{Binding OpenCommand}"/>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Button Content="Dismiss all" HorizontalAlignment="Right" Command="{Binding DismissAllCommand}"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

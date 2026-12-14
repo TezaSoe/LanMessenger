@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Project = Join-Path $Root 'src/Messenger.App/Messenger.App.csproj'
+$Project = Join-Path $Root 'src/LanMessenger.App/LanMessenger.App.csproj'
 $Version = if ($env:VERSION) { $env:VERSION } else { (Get-Content (Join-Path $Root 'VERSION') -Raw).Trim() }
 $Work = Join-Path $Root 'build/out'
 $Artifacts = Join-Path $Root 'artifacts'

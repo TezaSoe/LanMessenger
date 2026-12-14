@@ -1,0 +1,490 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
+using Microsoft.Extensions.Logging;
+using LanMessenger.App.Services;
+using LanMessenger.App.ViewModels;
+using LanMessenger.App.Views;
+using LanMessenger.Core;
+using LanMessenger.Core.Diagnostics;
+using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Instance;
+using LanMessenger.Core.Storage;
+
+namespace LanMessenger.App;
+
+public partial class App : Application
+{
+    private MessengerNode? _node;
+    private InstanceLock? _instanceLock;
+    private InstanceServer? _instanceServer;
+    private FileLoggerProvider? _activationLog;
+    private ILogger? _activationLogger;
+    private IDisposable? _activationSubscription;
+    private bool _trayAvailable;
+    private TrayIcon? _tray;
+    private MessagePopupWindow? _popup;
+    private bool _shutdownStarted;
+    private bool _shutdownComplete;
+    private Task? _shutdownTask;
+
+    /// <summary>Test seam: what the Exit command does to close the lifetime instead of the real desktop.</summary>
+    internal Action? ExitActionOverride { get; set; }
+
+    /// <summary>Test seam: replaces the node/discovery teardown so the test can observe the sequence.</summary>
+    internal Func<Task>? ShutdownWorkOverride { get; set; }
+
+    internal Task? ShutdownTask => _shutdownTask;
+    internal bool ShutdownComplete => _shutdownComplete;
+
+    /// <summary>The whole exit must stay short: the BYE burst plus a stopped hub, never a hang.</summary>
+    private static readonly TimeSpan ShutdownGracePeriod = TimeSpan.FromSeconds(5);
+
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            // The main window is created only once the single-instance guard has decided that
+            // this launch may start, so a second launch shows just the "already running" dialog.
+            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = InitializeAsync(desktop);
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private async Task InitializeAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        int? hubPort = null;
+        MainWindow? window = null;
+        try
+        {
+            var dataDirectory = MessengerOptions.DefaultDataDirectory();
+            var store = new JsonSettingsStore(dataDirectory);
+            var settings = await store.LoadAsync();
+            settings.DownloadDirectory ??= MessengerOptions.DefaultDownloadDirectory();
+            hubPort = settings.HubPort;
+
+            ApplyTheme(settings.Theme);
+            var options = new MessengerOptions
+            {
+                UserName = string.IsNullOrWhiteSpace(settings.UserName) ? Environment.UserName : settings.UserName,
+                GroupName = settings.GroupName,
+                HubPort = settings.HubPort,
+                DiscoveryPort = settings.DiscoveryPort,
+                DataDirectory = dataDirectory,
+                DownloadDirectory = settings.DownloadDirectory,
+                LanKey = settings.LanKey,
+                EnableBroadcast = settings.EnableBroadcast,
+                ShowMessagePopups = settings.ShowMessagePopups,
+                MinimizeToTray = settings.MinimizeToTray,
+                AppVersion = AppInfo.Version
+            };
+            options.UnicastTargets.AddRange(settings.ManualPeers);
+
+            var guard = await InstanceGuard.AcquireAsync(dataDirectory, AppVersion(), AskRunningInstanceAsync,
+                settings.HubPort);
+            if (!guard.ShouldStart)
+            {
+                if (!string.IsNullOrEmpty(guard.Message))
+                    ShowStartupError(desktop, new InvalidOperationException(guard.Message), settings.HubPort);
+                desktop.Shutdown();
+                return;
+            }
+
+            _instanceLock = guard.Lock;
+            window = new MainWindow();
+            _instanceServer = new InstanceServer(dataDirectory,
+                command => HandleInstanceCommand(command, window, desktop));
+            _instanceServer.Start();
+
+            var node = await MessengerNode.CreateAsync(options, store);
+            _node = node;
+
+            var viewModel = new MainViewModel(node, settings, logger: _activationLogger);
+            viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
+            viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
+
+            node.Transfers.ConflictResolver = async (request, ct) =>
+                await Avalonia.Threading.Dispatcher.UIThread
+                    .InvokeAsync(() => window.AskNameConflictAsync(request))
+                    .ConfigureAwait(false);
+
+            window.DataContext = viewModel;
+            window.AttachViewModel(viewModel);
+            SetupTray(window, desktop, settings.MinimizeToTray);
+            AttachActivationHandling(window);
+            desktop.MainWindow = window;
+            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            window.Show();
+
+            // Fire-and-forget: a slow or offline GitHub must never hold up the window.
+            _ = CheckForUpdatesAtStartupAsync(store, settings, viewModel);
+
+            // Quitting must finish before the Avalonia/NSApplication lifetime ends: an async void
+            // Exit handler can be cut off mid-teardown by process exit, which leaves timers and
+            // sockets touching the network while macOS tears the app down.
+            desktop.ShutdownRequested += (_, e) =>
+            {
+                if (_shutdownComplete)
+                    return;
+                e.Cancel = true;
+                RequestShutdown(() => desktop.Shutdown());
+            };
+            desktop.Exit += (_, _) =>
+            {
+                _activationLog?.Dispose();
+                _activationLog = null;
+            };
+
+            await viewModel.InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            if (_instanceServer is not null)
+            {
+                await _instanceServer.DisposeAsync();
+                _instanceServer = null;
+            }
+            _instanceLock?.Dispose();
+            _instanceLock = null;
+            ShowStartupError(desktop, ex, hubPort, window);
+        }
+    }
+
+    /// <summary>
+    /// Every explicit exit (menu Exit, tray Quit, ⌘Q, the IPC Shutdown command, an OS shutdown request)
+    /// comes through here. Avalonia's <c>Shutdown()</c> force-closes the lifetime without raising
+    /// <c>ShutdownRequested</c>, which is why the BYE burst and hub stop never used to run.
+    /// </summary>
+    private void RequestShutdown(Action closeLifetime)
+    {
+        if (_shutdownComplete)
+        {
+            closeLifetime();
+            return;
+        }
+
+        _shutdownTask ??= ShutdownAsync(closeLifetime);
+    }
+
+    /// <summary>
+    /// One ordered, bounded teardown: detach activation, stop discovery (timers, then the BYE burst),
+    /// dispose the hub/host, then release the IPC server and the lock. Only then is the lifetime
+    /// allowed to close, so no timer or socket is left running during process exit.
+    /// </summary>
+    private async Task ShutdownAsync(Action closeLifetime)
+    {
+        if (_shutdownStarted)
+            return;
+        _shutdownStarted = true;
+        var log = _activationLogger;
+        log?.LogInformation("Shutdown: requested; starting the graceful exit sequence.");
+
+        if (_tray is not null)
+            _tray.IsVisible = false;
+        _tray = null;
+
+        var work = ShutdownWorkOverride is { } custom
+            ? custom()
+            : RunShutdownStepsAsync(log);
+
+        // A shutdown step that never returns must not leave the app impossible to quit.
+        var finished = await Task.WhenAny(work, Task.Delay(ShutdownGracePeriod)).ConfigureAwait(false);
+        if (finished != work)
+        {
+            log?.LogWarning("Shutdown: still running after {Seconds:0} s; closing the lifetime anyway.",
+                ShutdownGracePeriod.TotalSeconds);
+        }
+        else if (work.IsFaulted)
+        {
+            log?.LogError(work.Exception, "Shutdown: failed; closing the lifetime anyway.");
+        }
+
+        log?.LogInformation("Shutdown: complete; closing the application lifetime.");
+        _shutdownComplete = true;
+
+        // Flush and close the file logger here: the process ends right after the lifetime closes, and
+        // the Exit handler alone was too late for buffered lines.
+        _activationLog?.Dispose();
+        _activationLog = null;
+
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            closeLifetime();
+        else
+            Avalonia.Threading.Dispatcher.UIThread.Post(closeLifetime);
+    }
+
+    private async Task RunShutdownStepsAsync(ILogger? log)
+    {
+        _activationSubscription?.Dispose();
+        _activationSubscription = null;
+        log?.LogInformation("Shutdown: activation and reopen handling detached.");
+
+        if (_node is not null)
+        {
+            await _node.DisposeAsync().ConfigureAwait(false);
+            _node = null;
+            log?.LogInformation("Shutdown: node disposed; discovery, hub and host are stopped.");
+        }
+
+        if (_instanceServer is not null)
+        {
+            await _instanceServer.DisposeAsync().ConfigureAwait(false);
+            _instanceServer = null;
+            log?.LogInformation("Shutdown: instance server stopped.");
+        }
+
+        _instanceLock?.Dispose();
+        _instanceLock = null;
+        log?.LogInformation("Shutdown: instance lock released.");
+    }
+
+    private static void ShowStartupError(IClassicDesktopStyleApplicationLifetime desktop, Exception exception,
+        int? port, MainWindow? existing = null)
+    {
+        var window = existing ?? new MainWindow();
+        window.ShowStartupError(exception, port);
+        desktop.MainWindow = window;
+        desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+        window.Show();
+    }
+
+    public static string AppVersion() => AppInfo.Version;
+
+    /// <summary>
+    /// Checks GitHub at most once a day when the user allows it, and never waits for the answer
+    /// beyond the client's 5 s timeout. Failures are silent: the About window can retry on demand.
+    /// </summary>
+    private static async Task CheckForUpdatesAtStartupAsync(ISettingsStore store, AppSettings settings,
+        MainViewModel viewModel)
+    {
+        try
+        {
+            if (!settings.CheckForUpdates)
+                return;
+            var now = DateTimeOffset.UtcNow;
+            if (settings.LastUpdateCheckUtc is { } last && now - last < TimeSpan.FromDays(1))
+                return;
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var result = await new Core.Updates.UpdateChecker(http, AppInfo.RepositoryUrl)
+                .CheckAsync(AppInfo.Version).ConfigureAwait(false);
+
+            settings.LastUpdateCheckUtc = now;
+            await store.SaveAsync(settings).ConfigureAwait(false);
+
+            if (result.HasUpdate && result.LatestVersion is { } latest)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => viewModel.ReportUpdateAvailable(latest));
+        }
+        catch (Exception)
+        {
+            // An update check is a courtesy; it must never break startup.
+        }
+    }
+
+    /// <summary>Asks the user what to do about the instance that is already running.</summary>
+    private static Task<InstanceAction> AskRunningInstanceAsync(RunningInstance instance)
+    {
+        var completion = new TaskCompletionSource<InstanceAction>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            var dialog = new RunningInstanceWindow(instance);
+            dialog.Closed += (_, _) => completion.TrySetResult(dialog.Action);
+            dialog.Show();
+        });
+        return completion.Task;
+    }
+
+    /// <summary>Answers a second launch: report the version, raise the window, or shut down cleanly.</summary>
+    private InstanceReply HandleInstanceCommand(InstanceCommand command, MainWindow window,
+        IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        switch (command)
+        {
+            case InstanceCommand.Show:
+                _activationLogger?.LogInformation("Activation: Show requested by a second launch.");
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowWindow(window, _activationLogger));
+                break;
+            case InstanceCommand.Shutdown:
+                // Let the reply reach the other process before this one exits.
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(200);
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => RequestShutdown(() => desktop.Shutdown()));
+                });
+                break;
+        }
+        return new InstanceReply(true, AppVersion(), ProcessId: Environment.ProcessId);
+    }
+
+    /// <summary>Subscribes to activation events and, on macOS, installs the reopen fallback.</summary>
+    private void AttachActivationHandling(MainWindow window)
+    {
+        try
+        {
+            _activationLog = new FileLoggerProvider(Path.Combine(MessengerOptions.DefaultDataDirectory(), "logs"));
+            _activationLogger = _activationLog.CreateLogger("LanMessenger.App.Activation");
+        }
+        catch (Exception ex)
+        {
+            _activationLog = null;
+            _activationLogger = null;
+            System.Diagnostics.Trace.TraceWarning($"Activation log unavailable: {ex.Message}");
+        }
+
+        _activationSubscription = AttachActivationHandling(window, ActivationSource(Current), _activationLogger);
+        if (OperatingSystem.IsMacOS())
+            MacReopenHook.TryInstall(() => Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowWindow(window, _activationLogger)), _activationLogger);
+    }
+
+    /// <summary>
+    /// Avalonia 12 exposes activation as an optional application feature; the classic desktop lifetime
+    /// does not implement <see cref="IActivatableLifetime"/>, so testing the lifetime for it subscribes to
+    /// nothing and a Dock or Finder click after hiding to the tray is never seen.
+    /// </summary>
+    public static IActivationSource? ActivationSource(Application? application) =>
+        ActivatableLifetime(application) is { } lifetime ? new AvaloniaActivationSource(lifetime) : null;
+
+    public static IActivatableLifetime? ActivatableLifetime(Application? application) =>
+        application?.TryGetFeature(typeof(IActivatableLifetime)) as IActivatableLifetime;
+
+    public static IDisposable? AttachActivationHandling(MainWindow window, IActivationSource? source, ILogger? logger = null)
+    {
+        if (source is null)
+        {
+            logger?.LogInformation("Activation: no activatable lifetime feature on this platform.");
+            return null;
+        }
+
+        var subscription = source.Subscribe(kind =>
+        {
+            logger?.LogInformation("Activation: {Kind} received.", kind);
+            HandleActivation(kind, window, source);
+            logger?.LogInformation("Activation: {Kind} handled; window visible={Visible}, state={State}, active={Active}.",
+                kind, window.IsVisible, window.WindowState, window.IsActive);
+        });
+        logger?.LogInformation("Activation: subscribed to {Source}.", source.GetType().Name);
+        return subscription;
+    }
+
+    /// <summary>
+    /// macOS reopens the running app on a Dock or Finder click instead of starting a second
+    /// process; route that through the same show path as the "Show it" reply.
+    /// </summary>
+    public static void HandleActivation(ActivationKind kind, MainWindow window) =>
+        HandleActivation(kind, window, null);
+
+    private static void HandleActivation(ActivationKind kind, MainWindow window, IActivationSource? source)
+    {
+        if (kind != ActivationKind.Reopen)
+            return;
+
+        // The app itself can still be in the background, not only the window hidden.
+        source?.TryLeaveBackground();
+        ShowWindow(window);
+    }
+
+    private static void ShowWindow(MainWindow window, ILogger? logger = null)
+    {
+        logger?.LogInformation("Show: requested; visible={Visible}, state={State}.", window.IsVisible, window.WindowState);
+        if (!window.IsVisible || window.WindowState == WindowState.Minimized)
+        {
+            window.Show();
+            window.WindowState = WindowState.Normal;
+        }
+        window.Activate();
+        logger?.LogInformation("Show: done; visible={Visible}, state={State}, active={Active}.",
+            window.IsVisible, window.WindowState, window.IsActive);
+    }
+
+    private void SetupTray(MainWindow window, IClassicDesktopStyleApplicationLifetime desktop, bool enabled)
+    {
+        if (!enabled)
+            return;
+        try
+        {
+            var iconUri = new Uri("avares://LanMessenger/Assets/app.ico");
+            var icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(iconUri));
+            var menu = new NativeMenu();
+            var show = new NativeMenuItem("Show Messenger");
+            show.Click += (_, _) => ShowWindow(window, _activationLogger);
+            var exit = new NativeMenuItem("Exit");
+            exit.Click += (_, _) => RequestShutdown(() => desktop.Shutdown());
+            menu.Items.Add(show);
+            menu.Items.Add(new NativeMenuItemSeparator());
+            menu.Items.Add(exit);
+
+            _tray = new TrayIcon
+            {
+                Icon = icon,
+                ToolTipText = "LAN Messenger",
+                Menu = menu,
+                IsVisible = true
+            };
+            TrayIcon.SetIcons(this, new TrayIcons { _tray });
+            _tray.Clicked += (_, _) => ShowWindow(window, _activationLogger);
+            _trayAvailable = true;
+        }
+        catch
+        {
+            // Tray support depends on the desktop environment; the app works without it.
+            _trayAvailable = false;
+        }
+    }
+
+    public bool TrayAvailable => _trayAvailable;
+
+    /// <summary>
+    /// Shows the single "New messages" popup. The view model has already decided whether the message
+    /// is announced at all (it adds no row for a conversation open in the focused window), so an empty
+    /// popup model means nothing to show; an open popup picks the message up through its rows.
+    /// </summary>
+    private void ShowIncoming(MainWindow window)
+    {
+        if (window.DataContext is not MainViewModel vm || vm.NewMessages.Rows.Count == 0)
+            return;
+        if (_popup is not null)
+            return;                         // never stack popups: the open one grew a row instead
+
+        _popup = new MessagePopupWindow(vm.NewMessages, window);
+        _popup.Closed += (_, _) => _popup = null;
+        _popup.Show(window);
+    }
+
+    /// <summary>Open brings the main window forward (restoring it from the tray) and then selects the conversation.</summary>
+    private void OpenFromPopup(MainWindow window, string nodeId)
+    {
+        ShowWindow(window, _activationLogger);
+        if (window.DataContext is MainViewModel vm)
+            vm.OpenConversation(nodeId);
+    }
+
+    public static void ApplyTheme(string theme)
+    {
+        if (Current is null)
+            return;
+        Current.RequestedThemeVariant = theme switch
+        {
+            "Light" => ThemeVariant.Light,
+            "Dark" => ThemeVariant.Dark,
+            _ => ThemeVariant.Default
+        };
+    }
+
+    public void ExitApplication()
+    {
+        if (ExitActionOverride is { } action)
+        {
+            RequestShutdown(action);
+            return;
+        }
+
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            RequestShutdown(() => desktop.Shutdown());
+    }
+}

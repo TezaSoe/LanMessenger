@@ -1,0 +1,313 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using LanMessenger.Core.Diagnostics;
+using LanMessenger.Core.Discovery;
+using LanMessenger.Core.Hubs;
+using LanMessenger.Core.Messaging;
+using LanMessenger.Core.Models;
+using LanMessenger.Core.Networking;
+using LanMessenger.Core.Peers;
+using LanMessenger.Core.Security;
+using LanMessenger.Core.Storage;
+using LanMessenger.Core.Transfers;
+
+namespace LanMessenger.Core.Hosting;
+
+public sealed class MessengerNode : IAsyncDisposable, IChatService
+{
+    private readonly WebApplication _app;
+    private readonly ITransferStore? _transferStore;
+    private bool _stopped;
+
+    private MessengerNode(WebApplication app, MessengerOptions options, PeerInfo self,
+        PeerRegistry peers, NodeEvents events, HubConnectionPool connections,
+        LanKeyAuthenticator authenticator, ISettingsStore settingsStore, AppSettings settings,
+        MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery,
+        ITransferStore? transferStore = null)
+    {
+        _app = app;
+        Options = options;
+        Self = self;
+        Peers = peers;
+        Events = events;
+        Connections = connections;
+        Authenticator = authenticator;
+        SettingsStore = settingsStore;
+        Settings = settings;
+        Messaging = messaging;
+        Transfers = transfers;
+        Discovery = discovery;
+        _transferStore = transferStore;
+
+        peers.Changed += (_, change) => PeerChanged?.Invoke(this, change);
+        messaging.MessageReceived += (_, message) => MessageReceived?.Invoke(this, message);
+        messaging.MessageStateChanged += (_, change) => MessageStateChanged?.Invoke(this, change);
+        transfers.OfferReceived += (_, offer) => FileOfferReceived?.Invoke(this, offer);
+        transfers.ProgressChanged += (_, progress) => TransferProgressChanged?.Invoke(this, progress);
+
+        // A cleanly closed hub connection is a hint the peer quit without a BYE (or the BYE was
+        // lost): ask discovery to re-check it instead of waiting out the heartbeat expiry. The peer
+        // is only removed once a re-check confirms it is gone.
+        connections.PeerConnectionClosed += async nodeId =>
+        {
+            var peer = peers.Find(nodeId);
+            if (peer is null)
+                return;
+            await Discovery.ReCheckAsync(peer).ConfigureAwait(false);
+        };
+    }
+
+    public MessengerOptions Options { get; }
+    public PeerInfo Self { get; }
+    public PeerRegistry Peers { get; }
+    public NodeEvents Events { get; }
+    public HubConnectionPool Connections { get; }
+    public LanKeyAuthenticator Authenticator { get; }
+    public ISettingsStore SettingsStore { get; }
+    public AppSettings Settings { get; private set; }
+    public MessageService Messaging { get; }
+    public FileTransferService Transfers { get; }
+    public UdpDiscoveryService Discovery { get; }
+
+    public event EventHandler<PeerChange>? PeerChanged;
+    public event EventHandler<ChatMessage>? MessageReceived;
+    public event EventHandler<MessageStateChanged>? MessageStateChanged;
+    public event EventHandler<FileOfferDto>? FileOfferReceived;
+    public event EventHandler<TransferProgress>? TransferProgressChanged;
+
+    public static async Task<MessengerNode> CreateAsync(
+        MessengerOptions options,
+        ISettingsStore? settingsStore = null,
+        IMessageStore? messageStore = null,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(options.DataDirectory);
+        Directory.CreateDirectory(options.DownloadDirectory);
+
+        var identity = NodeIdentity.LoadOrCreate(options.DataDirectory);
+        ISettingsStore store = settingsStore ?? new JsonSettingsStore(options.DataDirectory);
+        var stored = await store.LoadAsync(ct).ConfigureAwait(false);
+        stored.UserName = options.UserName;
+        stored.GroupName = options.GroupName;
+        stored.HubPort = options.HubPort;
+        stored.DiscoveryPort = options.DiscoveryPort;
+        stored.LanKey = options.LanKey;
+
+        var authenticator = new LanKeyAuthenticator(options.LanKey);
+        var events = new NodeEvents();
+        var self = new PeerInfo
+        {
+            NodeId = identity.NodeId,
+            UserName = options.UserName,
+            HostName = PlatformInfo.HostName,
+            GroupName = options.GroupName,
+            Os = PlatformInfo.OsName,
+            HubPort = options.HubPort,
+            AppVersion = options.AppVersion,
+            Addresses = NetworkAddresses.LocalIPv4(),
+            LastSeenUtc = options.TimeProvider.GetUtcNow()
+        };
+        var peers = new PeerRegistry { Self = self };
+
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ApplicationName = "LanMessenger.Core",
+            ContentRootPath = options.DataDirectory
+        });
+
+        builder.Logging.ClearProviders();
+        builder.Logging.SetMinimumLevel(LogLevel.Information);
+        // The outbox query runs every 10 s; SQL and request tracing would bury our own events.
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.Logging.AddProvider(new FileLoggerProvider(options.LogDirectory));
+
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenAnyIP(options.HubPort));
+        builder.Services.AddSignalR(hub => hub.MaximumReceiveMessageSize = 4 * 1024 * 1024);
+
+        builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(identity);
+        builder.Services.AddSingleton(authenticator);
+        builder.Services.AddSingleton(events);
+        builder.Services.AddSingleton(peers);
+        builder.Services.AddSingleton(store);
+        builder.Services.AddSingleton(stored);
+
+        var databasePath = Path.Combine(options.DataDirectory, LocalStoreNotice.FileName);
+        builder.Services.AddDbContextFactory<MessengerDbContext>(db =>
+            db.UseSqlite($"Data Source={databasePath}"));
+        if (messageStore is null)
+            builder.Services.AddSingleton<IMessageStore, EfMessageStore>();
+        else
+            builder.Services.AddSingleton(messageStore);
+        builder.Services.AddSingleton<ITransferStore, EfTransferStore>();
+        builder.Services.AddSingleton<HubConnectionPool>();
+        builder.Services.AddSingleton<MessageService>();
+        builder.Services.AddSingleton<FileTransferService>();
+        builder.Services.AddSingleton<UdpDiscoveryService>();
+
+        var app = builder.Build();
+
+        if (LocalStoreNotice.DescribeIfLegacyPresent(options.DataDirectory) is { } legacyNotice)
+            app.Logger.LogInformation("{LegacyStoreNotice}", legacyNotice);
+
+        await using (var db = await app.Services.GetRequiredService<IDbContextFactory<MessengerDbContext>>()
+                         .CreateDbContextAsync(ct).ConfigureAwait(false))
+        {
+            await db.Database.MigrateAsync(ct).ConfigureAwait(false);
+        }
+
+        app.MapHub<MessengerHub>("/hub");
+        app.MapGet("/health", () => Results.Json(new { nodeId = identity.NodeId, name = options.UserName }));
+        app.MapGet("/files/{transferId:guid}/{fileId}", async (Guid transferId, string fileId, HttpContext http,
+            FileTransferService transfers) => await transfers.ServeFileAsync(http, transferId, fileId));
+
+        await app.StartAsync(ct).ConfigureAwait(false);
+
+        var pool = app.Services.GetRequiredService<HubConnectionPool>();
+        var messaging = app.Services.GetRequiredService<MessageService>();
+        var transfers = app.Services.GetRequiredService<FileTransferService>();
+        var discovery = app.Services.GetRequiredService<UdpDiscoveryService>();
+        var node = new MessengerNode(app, options, self, peers, events, pool, authenticator,
+            store, stored, messaging, transfers, discovery,
+            app.Services.GetService<ITransferStore>());
+
+        messaging.Start();
+        transfers.Start();
+        peers.Changed += (_, change) =>
+        {
+            if (change.Removed)
+                _ = pool.DropAsync(change.Peer.NodeId);
+        };
+
+        await discovery.StartAsync(ct).ConfigureAwait(false);
+        return node;
+    }
+
+    public async Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
+        CancellationToken ct = default) =>
+        await Messaging.SendTextAsync(peerNodeIds, text, ct).ConfigureAwait(false);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
+        Messaging.GetConversationAsync(peerNodeId, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before, int limit,
+        CancellationToken ct = default) =>
+        Messaging.GetConversationPageAsync(peerNodeId, before, limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null, int limit = 200,
+        CancellationToken ct = default) =>
+        Messaging.SearchMessagesAsync(query, peerNodeId, limit, ct);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from, DateTimeOffset to,
+        CancellationToken ct = default) =>
+        Messaging.GetConversationRangeAsync(peerNodeId, from, to, ct);
+
+    /// <summary>Persisted transfers for a peer's timeline, oldest first.</summary>
+    public async Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default)
+    {
+        if (_transferStore is null)
+            return [];
+        return await _transferStore.GetForPeerAsync(peerNodeId, ct: ct).ConfigureAwait(false);
+    }
+
+    public Task RetryPendingAsync(CancellationToken ct = default) => Messaging.RetryPendingAsync(ct);
+
+    public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) =>
+        Messaging.RetryMessageAsync(messageId, ct);
+
+    public Task RefreshPeersAsync(CancellationToken ct = default) => Discovery.SendAsync("hello", null, ct);
+
+    public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) =>
+        Messaging.MarkIncomingReadAsync(peerNodeId, ct);
+
+    public async Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
+        IEnumerable<string> paths, CancellationToken ct = default)
+    {
+        var pathList = paths.ToList();
+        var offers = new List<FileOfferDto>();
+        foreach (var peerId in peerNodeIds.Distinct(StringComparer.Ordinal))
+        {
+            if (Peers.Find(peerId) is not { } peer)
+                continue;
+            if (await Transfers.SendFilesAsync(peer, pathList, ct).ConfigureAwait(false) is { } offer)
+                offers.Add(offer);
+        }
+        return offers;
+    }
+
+    public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.AcceptAsync(transferId, ct: ct);
+
+    public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.RejectAsync(transferId, ct);
+
+    public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.ResumeAsync(transferId, ct);
+
+    public void CancelTransfer(Guid transferId) => Transfers.Cancel(transferId);
+
+    public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.CancelOutgoingAsync(transferId, ct);
+
+    public async Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
+    {
+        await SettingsStore.SaveAsync(settings, ct).ConfigureAwait(false);
+        Settings = settings;
+        Options.UserName = settings.UserName;
+        Options.GroupName = settings.GroupName;
+        Options.DownloadDirectory = settings.DownloadDirectory ?? Options.DownloadDirectory;
+        Options.ShowMessagePopups = settings.ShowMessagePopups;
+        Options.MinimizeToTray = settings.MinimizeToTray;
+    }
+
+    public async Task StopAsync()
+    {
+        if (_stopped)
+            return;
+        _stopped = true;
+
+        // Deterministic quit: discovery first (timers stopped, one bounded BYE), then the message
+        // and transfer services, then the hub host. Each step is logged so a slow or racing quit
+        // can be read back from the log file with timestamps.
+        var log = _app.Logger;
+        log.LogInformation("Shutdown: node stopping");
+        try
+        {
+            await Discovery.StopAsync().ConfigureAwait(false);
+            log.LogInformation("Shutdown: discovery stopped");
+
+            await Messaging.DisposeAsync().ConfigureAwait(false);
+            await Transfers.DisposeAsync().ConfigureAwait(false);
+            await Connections.DisposeAsync().ConfigureAwait(false);
+            log.LogInformation("Shutdown: messaging, transfers and connections stopped");
+
+            using var timeout = new CancellationTokenSource(Options.ShutdownTimeout);
+            try
+            {
+                await _app.StopAsync(timeout.Token).ConfigureAwait(false);
+                log.LogInformation("Shutdown: hub host stopped");
+            }
+            catch (OperationCanceledException)
+            {
+                log.LogWarning("Shutdown: hub host stop timed out after {Timeout}", Options.ShutdownTimeout);
+            }
+
+            log.LogInformation("Shutdown: node stopped");
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Shutdown: node stop failed");
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
+        await _app.DisposeAsync().ConfigureAwait(false);
+    }
+}

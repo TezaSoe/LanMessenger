@@ -1,0 +1,1142 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using LanMessenger.App.ViewModels;
+using LanMessenger.App.Views;
+using LanMessenger.Core.Models;
+using LanMessenger.Core;
+using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Hubs;
+using LanMessenger.Core.Models;
+using LanMessenger.Core.Peers;
+using LanMessenger.Core.Storage;
+using System.Reflection;
+using Avalonia.Threading;
+using Xunit;
+
+namespace LanMessenger.App.Tests;
+
+public class MainWindowTests
+{
+    [AvaloniaFact]
+    public void MainWindow_loads_its_xaml_and_exposes_the_message_list()
+    {
+        var window = new MainWindow();
+
+        Assert.NotNull(window.Content);
+        Assert.NotNull(window.FindControl<ListBox>("MessageList"));
+    }
+
+    [AvaloniaFact]
+    public void Application_is_named_LAN_Messenger()
+    {
+        // The macOS firewall prompt showed "Avalonia Application"; the platform takes this name.
+        Assert.Equal("LAN Messenger", Application.Current!.Name);
+    }
+
+    [AvaloniaFact]
+    public void Running_instance_dialog_names_the_version_and_defaults_to_show_it()
+    {
+        var window = new RunningInstanceWindow(new LanMessenger.Core.Instance.RunningInstance("0.4.2", 4242));
+        window.Show();
+
+        Assert.Contains("0.4.2", window.FindControl<TextBlock>("PromptText")!.Text!);
+        Assert.Contains("already running", window.FindControl<TextBlock>("PromptText")!.Text!);
+        Assert.True(window.FindControl<Button>("ShowButton")!.IsDefault);
+        Assert.Equal(LanMessenger.Core.Instance.InstanceAction.Cancel, window.Action);
+
+        window.FindControl<Button>("ShowButton")!
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+        Assert.Equal(LanMessenger.Core.Instance.InstanceAction.Show, window.Action);
+    }
+
+    [AvaloniaFact]
+    public void Running_instance_dialog_can_ask_for_a_restart()
+    {
+        var window = new RunningInstanceWindow(new LanMessenger.Core.Instance.RunningInstance("0.4.2", 4242));
+        window.Show();
+
+        window.FindControl<Button>("RestartButton")!
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+
+        Assert.Equal(LanMessenger.Core.Instance.InstanceAction.Restart, window.Action);
+    }
+
+    [Fact]
+    public void Transfer_progress_updates_the_size_label_and_the_bar()
+    {
+        var transfer = new LanMessenger.App.ViewModels.TransferViewModel(
+            new FakeChat(), Guid.NewGuid(), "Screenshot.png", "Alice", "peer-1", true, DateTimeOffset.Now)
+        {
+            TotalBytes = 964_400
+        };
+        var raised = new List<string?>();
+        transfer.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        transfer.BytesTransferred = 482_200;
+
+        // Without the label notification the bar fills while the text stays at "0 B / 964.4 KB".
+        Assert.Contains(nameof(LanMessenger.App.ViewModels.TransferViewModel.SizeLabel), raised);
+        Assert.Equal(50, Math.Round(transfer.Progress));
+        Assert.Equal("470.9 KB / 941.8 KB", transfer.SizeLabel);
+    }
+
+    [Fact]
+    public void Completed_received_transfer_offers_the_saved_path()
+    {
+        var launcher = new RecordingLauncher();
+        var path = Path.Combine(Path.GetTempPath(), "lanmessenger-tests", "notes.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "test");
+        try
+        {
+            var transfer = new LanMessenger.App.ViewModels.TransferViewModel(
+                new FakeChat(), Guid.NewGuid(), "notes.txt", "Alice", "peer-1", true, DateTimeOffset.Now, launcher)
+            {
+                TotalBytes = 1024,
+                BytesTransferred = 1024,
+                State = "completed",
+                SavedPath = path
+            };
+
+            Assert.True(transfer.CanShowInFolder);
+
+            transfer.ShowSavedPathInFolderCommand.Execute(null);
+            Assert.Equal(transfer.SavedPath, launcher.Revealed);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Moved_saved_file_shows_file_not_found_instead_of_show_in_folder()
+    {
+        var transfer = new LanMessenger.App.ViewModels.TransferViewModel(
+            new FakeChat(), Guid.NewGuid(), "notes.txt", "Alice", "peer-1", true, DateTimeOffset.Now)
+        {
+            TotalBytes = 1024,
+            BytesTransferred = 1024,
+            State = "completed",
+            SavedPath = "/nonexistent/lanmessenger/notes.txt"
+        };
+
+        Assert.False(transfer.CanShowInFolder);
+        Assert.True(transfer.SavedFileMissing);
+    }
+
+    [Fact]
+    public void ToLine_lists_ticked_peers_then_the_selection()
+    {
+        var vm = new LanMessenger.App.ViewModels.MainViewModel(new FakeChat(), new LanMessenger.Core.AppSettings());
+
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+
+        var bob = new LanMessenger.App.ViewModels.PeerViewModel(new LanMessenger.Core.Models.PeerInfo
+        {
+            NodeId = "bob", UserName = "Bob", HostName = "bob-host"
+        });
+        vm.Peers.Add(bob);
+        vm.ToggleRecipientCommand.Execute(bob);
+        Assert.Equal("To: Bob", vm.ToLine);
+    }
+
+    [Fact]
+    public void Sender_side_completed_transfer_has_no_open_action()
+    {
+        var transfer = new LanMessenger.App.ViewModels.TransferViewModel(
+            new FakeChat(), Guid.NewGuid(), "notes.txt", "Bob", "peer-1", false, DateTimeOffset.Now)
+        {
+            TotalBytes = 1024,
+            State = "completed",
+            SavedPath = null
+        };
+
+        Assert.False(transfer.CanShowInFolder);
+    }
+
+    [AvaloniaFact]
+    public void Reopen_activation_brings_the_hidden_main_window_back()
+    {
+        // macOS activates the running app instead of starting a second process, so the app must
+        // handle its own activation and route it through the same show path as the "Show it" reply.
+        var window = new MainWindow();
+        window.Show();
+        window.Hide();
+        Assert.False(window.IsVisible);
+
+        var handle = typeof(App).GetMethod("HandleActivation",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(handle);
+        handle!.Invoke(null, [Avalonia.Controls.ApplicationLifetimes.ActivationKind.Reopen, window]);
+
+        Assert.True(window.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Reopen_reaches_the_window_through_the_platform_activation_source()
+    {
+        var window = new MainWindow();
+        window.Show();
+        window.Hide();
+        Assert.False(window.IsVisible);
+
+        var source = new FakeActivationSource();
+        using var subscription = App.AttachActivationHandling(window, source);
+        Assert.NotNull(subscription);
+
+        source.Raise(ActivationKind.Reopen);
+
+        Assert.True(window.IsVisible);
+        Assert.True(source.LeftBackground, "a Dock click must bring the app out of the background too");
+    }
+
+    [AvaloniaFact]
+    public void Activation_is_taken_from_the_application_feature_not_the_desktop_lifetime()
+    {
+        // Avalonia 12 exposes IActivatableLifetime as an application feature and the classic desktop
+        // lifetime does not implement it: reading it from the lifetime (the old startup code) yields
+        // null, so no handler was ever attached and the Dock click did nothing.
+        var application = Application.Current!;
+        Assert.IsNotAssignableFrom<Avalonia.Controls.ApplicationLifetimes.IActivatableLifetime>(
+            application.ApplicationLifetime);
+        Assert.Same(App.ActivatableLifetime(application),
+            application.TryGetFeature(typeof(Avalonia.Controls.ApplicationLifetimes.IActivatableLifetime)));
+        Assert.Equal(App.ActivationSource(application) is not null, App.ActivatableLifetime(application) is not null);
+    }
+
+    [AvaloniaFact]
+    public void Without_a_platform_activation_source_nothing_is_attached()
+    {
+        var window = new MainWindow();
+
+        Assert.Null(App.AttachActivationHandling(window, null));
+    }
+
+    [AvaloniaFact]
+    public void An_incoming_message_is_only_read_while_its_conversation_is_open_and_focused()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        vm.SelectedPeer = vm.Peers.Single();
+        chat.Deliver(Incoming("node-a", "hello"));
+
+        // The window is not focused yet: delivered, not read, and the peer keeps its badge.
+        Assert.Empty(chat.MarkedRead);
+        Assert.Equal(1, vm.Peers.Single().Unread);
+
+        // Focusing the window with the conversation open is when it becomes Read.
+        vm.SetWindowActive(true);
+        Assert.Equal(["node-a"], chat.MarkedRead);
+        Assert.Equal(0, vm.Peers.Single().Unread);
+
+        chat.Deliver(Incoming("node-a", "again"));
+        Assert.Equal(2, chat.MarkedRead.Count);
+
+        // A file dialog takes the focus: new arrivals must not be marked read.
+        vm.SetWindowActive(false);
+        chat.Deliver(Incoming("node-a", "while a dialog is open"));
+        Assert.Equal(2, chat.MarkedRead.Count);
+    }
+
+    [AvaloniaFact]
+    public void A_message_in_another_conversation_is_not_marked_read()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        vm.SetWindowActive(true);
+        chat.MarkedRead.Clear();
+
+        chat.Deliver(Incoming("node-b", "for Bob only"));
+
+        Assert.Empty(chat.MarkedRead);
+        Assert.Equal(1, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+        Assert.Equal(0, vm.Peers.Single(p => p.NodeId == "node-a").Unread);
+    }
+
+    [AvaloniaFact]
+    public void A_sent_transfer_appears_as_You_in_the_open_conversation()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+
+        chat.OfferTransfer("node-b", "photo.png");
+
+        Assert.Empty(vm.Timeline.OfType<TransferViewModel>());
+
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-sent-preview");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "photo.png");
+            File.WriteAllBytes(image, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            chat.OfferTransfer("node-a", "photo.png", image);
+
+            var transfer = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+            Assert.Equal("You", transfer.Sender);
+            Assert.Equal(image, transfer.SavedPath);
+            Assert.False(transfer.CanShowInFolder, "a sent transfer must not offer Show in folder");
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Previewing_an_image_does_not_keep_the_file_open()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-preview-handle");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "photo.png");
+            File.WriteAllBytes(image, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            chat.OfferTransfer("node-a", "photo.png", image);
+            var transfer = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+
+            // Deleting right after the preview starts must not hit an open handle: Windows refuses
+            // to delete a file another process still has open.
+            File.Delete(image);
+            Assert.False(File.Exists(image), "the preview kept the image file open");
+
+            // The thumbnail was decoded from memory, so it is still shown after the file is gone.
+            PumpUntil(() => transfer.Thumbnail is not null);
+            Assert.NotNull(transfer.Thumbnail);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Opening_a_conversation_scrolls_to_its_newest_item()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        for (var i = 0; i < 40; i++)
+            chat.Deliver(Incoming("node-a", $"message {i} with enough text to take a row of its own"));
+
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        var scroll = FindScrollViewer(window);
+        Assert.NotNull(scroll);
+        Assert.True(scroll!.Offset.Y > 0,
+            $"the conversation did not open at the newest message (offset={scroll.Offset.Y}, " +
+            $"extent={scroll.Extent.Height}, viewport={scroll.Viewport.Height}, " +
+            $"items={window.FindControl<ListBox>("MessageList")!.ItemCount})");
+        Assert.False(window.FindControl<Button>("NewMessagesButton")!.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Reading_history_is_not_interrupted_but_offers_a_jump_to_the_newest_message()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        for (var i = 0; i < 40; i++)
+            chat.Deliver(Incoming("node-a", $"message {i} with enough text to take a row of its own"));
+
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        var scroll = FindScrollViewer(window)!;
+        var indicator = window.FindControl<Button>("NewMessagesButton")!;
+
+        // The user scrolled up to read history.
+        scroll.Offset = new Avalonia.Vector(0, 0);
+        Pump();
+        chat.Deliver(Incoming("node-a", "a brand new message"));
+        Pump();
+
+        Assert.Equal(0, scroll.Offset.Y);
+        Assert.True(indicator.IsVisible, "no hint that newer messages arrived");
+
+        indicator.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Pump();
+
+        Assert.True(scroll.Offset.Y > 0, "the jump to the newest message did nothing");
+        Assert.False(indicator.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Accepting_a_transfer_keeps_the_timeline_at_the_bottom()
+    {
+        using var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        for (var i = 0; i < 40; i++)
+            chat.Deliver(Incoming("node-a", $"message {i} with enough text to take a row of its own"));
+
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        var scroll = FindScrollViewer(window)!;
+        var folder = Directory.CreateTempSubdirectory("lanmessenger-accept-scroll");
+        try
+        {
+            var image = Path.Combine(folder.FullName, "holiday.png");
+            File.WriteAllBytes(image, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+
+            var offer = chat.OfferIncoming("node-a", "holiday.png");
+            Pump();
+            var transfer = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+            Assert.True(transfer.IsOfferPending);
+            AssertTimelineAtBottom(scroll, "before Accept");
+
+            // Accepting swaps the answer buttons for a progress bar: the item changes height in place.
+            transfer.AcceptCommand.Execute(null);
+            PumpUntil(() => !transfer.IsOfferPending);
+            Pump();
+            AssertTimelineAtBottom(scroll, "after Accept");
+
+            chat.Report(offer, "downloading", 512);
+            Pump();
+            AssertTimelineAtBottom(scroll, "during the download");
+
+            // Completion adds the thumbnail, so the item grows while the newest row is on screen.
+            chat.Report(offer, "completed", 4096, image);
+            PumpUntil(() => transfer.Thumbnail is not null);
+            Pump();
+            AssertTimelineAtBottom(scroll, "after completion with a thumbnail");
+            Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    private static void AssertTimelineAtBottom(Avalonia.Controls.ScrollViewer scroll, string step)
+    {
+        var maxOffset = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        Assert.True(Math.Abs(scroll.Offset.Y - maxOffset) <= 2,
+            $"the timeline jumped at {step}: offset={scroll.Offset.Y}, max={maxOffset}, " +
+            $"extent={scroll.Extent.Height}, viewport={scroll.Viewport.Height}");
+    }
+
+    [Fact]
+    public void The_timeline_follows_new_items_only_from_near_the_bottom()
+    {
+        Assert.True(TimelineScrollPolicy.ShouldFollow(1000, 2000, 1000));
+        Assert.True(TimelineScrollPolicy.ShouldFollow(960, 2000, 1000));
+        Assert.False(TimelineScrollPolicy.ShouldFollow(900, 2000, 1000));
+        Assert.True(TimelineScrollPolicy.ShouldFollow(0, 400, 1000), "content shorter than the view is at the bottom");
+    }
+
+    // ---- "New messages" popup -------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void One_row_per_sender_newest_first_and_a_new_message_updates_that_row()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+
+        chat.Deliver(Incoming("node-b", "b-one"));
+        Assert.True(vm.NewMessages.IsSimpleLayout);
+        Assert.Equal("New message", vm.NewMessages.Title);
+
+        chat.Deliver(Incoming("node-a", "a-one"));
+        Assert.True(vm.NewMessages.IsListLayout);
+        Assert.Equal("New messages (2)", vm.NewMessages.Title);
+        Assert.Equal(["node-a", "node-b"], vm.NewMessages.Rows.Select(r => r.NodeId));
+
+        chat.Deliver(Incoming("node-b", "b-two"));
+        Assert.Equal(2, vm.NewMessages.Rows.Count);
+        Assert.Equal(["node-b", "node-a"], vm.NewMessages.Rows.Select(r => r.NodeId));
+        Assert.Equal(2, vm.NewMessages.Rows[0].Count);
+        Assert.Equal("2 new messages", vm.NewMessages.Rows[0].Summary);
+        Assert.Equal("b-two", vm.NewMessages.Rows[0].LatestText);
+        Assert.Equal("Alice", vm.NewMessages.Rows[1].Sender);
+    }
+
+    [AvaloniaFact]
+    public void Open_selects_that_sender_switches_conversation_and_marks_it_read()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        PumpUntil(() => vm.SelectedPeer?.NodeId == "node-a");
+
+        var row = vm.NewMessages.Rows.Single(r => r.NodeId == "node-b");
+        row.OpenCommand.Execute(null);
+
+        Assert.Equal("node-b", vm.SelectedPeer?.NodeId);
+        Assert.Equal(0, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+        Assert.Contains("node-b", chat.MarkedRead);
+        Assert.Equal(["node-a"], vm.NewMessages.Rows.Select(r => r.NodeId));
+    }
+
+    [AvaloniaFact]
+    public void Dismiss_all_closes_the_popup_and_keeps_the_unread_badges()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+
+        vm.NewMessages.DismissAllCommand.Execute(null);
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(1, vm.Peers.Single(p => p.NodeId == "node-a").Unread);
+        Assert.Equal(1, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+        Assert.Empty(chat.MarkedRead);
+    }
+
+    [AvaloniaFact]
+    public void No_popup_when_that_conversation_is_open_in_the_active_window()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.SelectedPeer is not null);
+        vm.SetWindowActive(true);
+
+        chat.Deliver(Incoming("node-a", "hello"));
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(0, vm.Peers.Single().Unread);
+    }
+
+    [AvaloniaFact]
+    public void A_popup_row_goes_when_the_conversation_is_read_and_the_last_one_closes_the_popup()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-a", "a-one"));
+        chat.Deliver(Incoming("node-b", "b-one"));
+        Assert.Equal(2, vm.NewMessages.Rows.Count);
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        vm.SetWindowActive(true);
+
+        Assert.Equal(["node-b"], vm.NewMessages.Rows.Select(r => r.NodeId));
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+        PumpUntil(() => vm.NewMessages.Rows.Count == 0);
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(0, vm.Peers.Single(p => p.NodeId == "node-b").Unread);
+    }
+
+    [AvaloniaFact]
+    public void The_popup_setting_off_keeps_rows_from_ever_appearing()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        chat.Settings.ShowMessagePopups = false;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        chat.Deliver(Incoming("node-a", "hello"));
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(1, vm.Peers.Single().Unread);
+    }
+
+    [AvaloniaFact]
+    public void An_incoming_file_offer_badges_the_sender_and_posts_a_popup_row()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        chat.OfferIncoming("node-a", "holiday.png");
+
+        Assert.Equal(1, vm.Peers.Single().Unread);
+        var row = Assert.Single(vm.NewMessages.Rows);
+        Assert.Equal("node-a", row.NodeId);
+        Assert.Equal("Alice", row.Sender);
+        Assert.Equal("📎 holiday.png", row.LatestText);
+        Assert.Equal(1, row.Count);
+    }
+
+    [AvaloniaFact]
+    public void An_incoming_folder_offer_names_the_folder_in_its_popup_row()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        chat.OfferIncoming("node-a", "Photos", folder: true);
+
+        Assert.Equal(1, vm.Peers.Single().Unread);
+        Assert.Equal("📁 Photos", Assert.Single(vm.NewMessages.Rows).LatestText);
+    }
+
+    [AvaloniaFact]
+    public void No_offer_popup_when_that_conversation_is_open_in_the_active_window()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.SelectedPeer is not null);
+        vm.SetWindowActive(true);
+
+        chat.OfferIncoming("node-a", "holiday.png");
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(0, vm.Peers.Single().Unread);
+        Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+    }
+
+    [AvaloniaFact]
+    public void The_popup_setting_off_keeps_offer_rows_from_appearing()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        chat.Settings.ShowMessagePopups = false;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+
+        chat.OfferIncoming("node-a", "holiday.png");
+
+        Assert.Empty(vm.NewMessages.Rows);
+        Assert.Equal(1, vm.Peers.Single().Unread);
+    }
+
+    [AvaloniaFact]
+    public void The_popup_window_lists_one_open_button_per_sender()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        chat.Deliver(Incoming("node-b", "b-one"));
+        chat.Deliver(Incoming("node-a", "a-one"));
+
+        var popup = new MessagePopupWindow(vm.NewMessages, new MainWindow());
+        popup.Show();
+
+        Assert.Equal("New messages (2)", popup.Title);
+        Assert.Equal(2, popup.GetVisualDescendants().OfType<Button>()
+            .Count(b => b.Content as string == "Open" && b.IsEffectivelyVisible));
+    }
+
+    // ---- Recipients and staged attachments ------------------------------------------------
+
+    [AvaloniaFact]
+    public void Recipients_are_the_ticked_peers_or_the_open_conversation_never_both()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        Assert.Equal(["node-a"], vm.Recipients.Select(p => p.NodeId));
+        Assert.Equal("To: Alice", vm.ToLine);
+
+        vm.ToggleRecipientCommand.Execute(vm.Peers.Single(p => p.NodeId == "node-b"));
+        Assert.Equal(["node-b"], vm.Recipients.Select(p => p.NodeId));
+        Assert.Equal("To: Bob", vm.ToLine);
+
+        vm.ToggleRecipientCommand.Execute(vm.Peers.Single(p => p.NodeId == "node-a"));
+        Assert.Equal(["node-a", "node-b"], vm.Recipients.Select(p => p.NodeId).OrderBy(n => n));
+        Assert.Equal("To: Alice, Bob", vm.ToLine);
+    }
+
+    [AvaloniaFact]
+    public void Conversation_history_gets_Today_and_Yesterday_separators_with_HH_mm_times()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var today = DateTime.Today;
+        var newerAt = new DateTimeOffset(today.AddHours(9).AddMinutes(41), TimeZoneInfo.Local.GetUtcOffset(today));
+        chat.Deliver(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "older",
+            TimestampUtc = newerAt.AddDays(-1), State = MessageState.Read, IsIncoming = true
+        });
+        chat.Deliver(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "newest",
+            TimestampUtc = newerAt, State = MessageState.Read, IsIncoming = true
+        });
+
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+
+        var separators = vm.Timeline.OfType<DateSeparatorViewModel>().Select(s => s.Label).ToList();
+        Assert.Equal(["Yesterday", "Today"], separators);
+        var newest = vm.Timeline.OfType<MessageViewModel>().Last();
+        Assert.Equal("09:41", newest.Time);
+    }
+
+    [AvaloniaFact]
+    public void Copying_one_message_gives_its_text_and_several_give_name_time_lines()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var first = new MessageViewModel(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "Hello",
+            TimestampUtc = new DateTimeOffset(2026, 12, 14, 9, 5, 0, TimeSpan.Zero),
+            State = MessageState.Read, IsIncoming = true
+        }, chat);
+        var second = new MessageViewModel(new ChatMessage
+        {
+            LocalNodeId = "me", PeerNodeId = "node-a", PeerName = "Alice", Text = "Second",
+            TimestampUtc = new DateTimeOffset(2026, 12, 14, 9, 6, 0, TimeSpan.Zero),
+            State = MessageState.Sent
+        }, chat);
+
+        Assert.Equal("Hello", MainViewModel.ClipboardText([first]));
+        Assert.Equal(
+            $"Alice {first.Time}: Hello{Environment.NewLine}You {second.Time}: Second",
+            MainViewModel.ClipboardText([first, second]));
+        Assert.Equal("", MainViewModel.ClipboardText([]));
+    }
+
+    [AvaloniaFact]
+    public void Ticking_a_peer_checkbox_directly_refreshes_the_To_line()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var peer = vm.Peers.Single();
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        // The To: checkbox writes IsSelected directly (two-way binding), not the toggle command.
+        peer.IsSelected = true;
+
+        Assert.Contains(nameof(MainViewModel.ToLine), changed);
+        Assert.Equal("To: Alice", vm.ToLine);
+
+        peer.IsSelected = false;
+        Assert.Equal("To: (select a peer)", vm.ToLine);
+    }
+
+    [AvaloniaFact]
+    public void Picked_files_are_staged_as_removable_chips_and_sent_only_on_send()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        var file = Path.GetTempFileName();
+        try
+        {
+            Assert.False(vm.SendCommand.CanExecute(null));
+
+            vm.StagePaths([file]);
+            Assert.True(vm.HasPendingAttachments);
+            Assert.True(vm.SendCommand.CanExecute(null));
+            Assert.Equal(0, chat.OfferedFiles.Count);
+
+            vm.SendCommand.Execute(null);
+            Assert.Equal([file], chat.OfferedFiles.Select(f => f.Path));
+            Assert.False(vm.HasPendingAttachments);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Staged_chips_are_parked_per_conversation_and_restored_on_return()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        chat.Join("node-b", "Bob");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        var file = Path.GetTempFileName();
+        try
+        {
+            vm.StagePaths([file]);
+
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+            Assert.False(vm.HasPendingAttachments);
+
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+            Assert.True(vm.HasPendingAttachments);
+            Assert.Equal(file, vm.PendingAttachments.Single().Path);
+
+            vm.RemoveAttachmentCommand.Execute(vm.PendingAttachments.Single());
+            Assert.False(vm.HasPendingAttachments);
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-b");
+            vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+            Assert.False(vm.HasPendingAttachments);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    private static MainViewModel CreateViewModel(RecordingChat chat) => new(chat, new AppSettings());
+
+    private static MainWindow CreateWindow(MainViewModel vm)
+    {
+        var window = new MainWindow { Width = 700, Height = 480, DataContext = vm };
+        window.AttachViewModel(vm);
+        window.Show();
+        Pump();
+        return window;
+    }
+
+    private static Avalonia.Controls.ScrollViewer? FindScrollViewer(MainWindow window) =>
+        window.FindControl<ListBox>("MessageList")?.GetVisualDescendants()
+            .OfType<Avalonia.Controls.ScrollViewer>().FirstOrDefault();
+
+    private static void Pump()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs(Avalonia.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>Pumps the dispatcher until the condition holds (the background decode is a Task.Run).</summary>
+    private static void PumpUntil(Func<bool> condition)
+    {
+        for (var i = 0; i < 500 && !condition(); i++)
+        {
+            Pump();
+            Thread.Sleep(10);
+        }
+        Pump();
+    }
+
+    private static ChatMessage Incoming(string peerNodeId, string text) => new()
+    {
+        LocalNodeId = "self",
+        PeerNodeId = peerNodeId,
+        PeerName = peerNodeId,
+        Text = text,
+        IsIncoming = true,
+        State = MessageState.Delivered
+    };
+
+    /// <summary>
+    /// A chat service for the window and view-model tests: it records the read receipts it is asked
+    /// to send and lets a test play peers, incoming messages and transfers.
+    /// </summary>
+    private sealed class RecordingChat : IChatService, IDisposable
+    {
+        public PeerInfo Self { get; } = new()
+        {
+            NodeId = "self",
+            UserName = "Me",
+            HostName = "host",
+            AppVersion = "1.0"
+        };
+
+        public PeerRegistry Peers { get; } = new() { Self = null };
+
+        public AppSettings Settings { get; } = new();
+
+        public List<string> MarkedRead { get; } = [];
+
+        public List<(string Peer, string Path)> OfferedFiles { get; } = [];
+
+        public event EventHandler<PeerChange>? PeerChanged;
+        public event EventHandler<ChatMessage>? MessageReceived;
+#pragma warning disable CS0067 // The interface requires them; these tests never raise these two.
+        public event EventHandler<MessageStateChanged>? MessageStateChanged;
+        public event EventHandler<FileOfferDto>? FileOfferReceived;
+#pragma warning restore CS0067
+        public event EventHandler<TransferProgress>? TransferProgressChanged;
+
+        public void Join(string nodeId, string userName) =>
+            PeerChanged?.Invoke(this, new PeerChange(new PeerInfo
+            {
+                NodeId = nodeId,
+                UserName = userName,
+                HostName = nodeId,
+                AppVersion = "1.0",
+                LastSeenUtc = DateTimeOffset.UtcNow
+            }, Removed: false, IsNew: true));
+
+        public void Deliver(ChatMessage message)
+        {
+            _history.Add(message);
+            MessageReceived?.Invoke(this, message);
+        }
+
+        public void OfferTransfer(string peerNodeId, string fileName, string? localPath = null) =>
+            TransferProgressChanged?.Invoke(this, new TransferProgress
+            {
+                TransferId = Guid.NewGuid(),
+                PeerName = "tayzarsoe",
+                PeerNodeId = peerNodeId,
+                IsIncoming = false,
+                FileName = fileName,
+                State = "offered",
+                TotalBytes = 1024,
+                LocalPath = localPath
+            });
+
+        public TransferProgress OfferIncoming(string peerNodeId, string fileName, bool folder = false)
+        {
+            var transfer = new TransferProgress
+            {
+                TransferId = Guid.NewGuid(),
+                PeerName = "Alice",
+                PeerNodeId = peerNodeId,
+                IsIncoming = true,
+                FileName = fileName,
+                State = "offered",
+                TotalBytes = 4096
+            };
+            FileOfferReceived?.Invoke(this, new FileOfferDto
+            {
+                TransferId = transfer.TransferId,
+                FromNodeId = peerNodeId,
+                FromName = "Alice",
+                Title = fileName,
+                Files = folder
+                    ? [new FileEntryDto("f1", $"{fileName}/photo.jpg", transfer.TotalBytes, "", "")]
+                    : [],
+                TotalBytes = transfer.TotalBytes
+            });
+            return transfer;
+        }
+
+        public void Report(TransferProgress transfer, string state, long bytesTransferred = 0,
+            string? localPath = null) =>
+            TransferProgressChanged?.Invoke(this, transfer with
+            {
+                State = state,
+                BytesTransferred = bytesTransferred,
+                LocalPath = localPath ?? transfer.LocalPath
+            });
+
+        public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
+            CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>(
+                _history.Where(m => m.PeerNodeId == peerNodeId).ToList());
+
+        private readonly List<ChatMessage> _history = [];
+
+        public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
+            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+
+        public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default)
+        {
+            MarkedRead.Add(peerNodeId);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
+            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
+        public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
+            IEnumerable<string> paths, CancellationToken ct = default)
+        {
+            foreach (var peer in peerNodeIds)
+                foreach (var path in paths)
+                    OfferedFiles.Add((peer, path));
+            return Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+        }
+
+        public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+
+        public void Dispose() { }
+    }
+
+    private sealed class FakeActivationSource : LanMessenger.App.Services.IActivationSource
+    {
+        private readonly List<Action<ActivationKind>> _handlers = [];
+
+        public bool LeftBackground { get; private set; }
+
+        public IDisposable Subscribe(Action<ActivationKind> onActivated)
+        {
+            _handlers.Add(onActivated);
+            return new Unsubscribe(() => _handlers.Remove(onActivated));
+        }
+
+        public bool TryLeaveBackground()
+        {
+            LeftBackground = true;
+            return true;
+        }
+
+        public void Raise(ActivationKind kind)
+        {
+            foreach (var handler in _handlers.ToList())
+                handler(kind);
+        }
+
+        private sealed class Unsubscribe(Action action) : IDisposable
+        {
+            public void Dispose() => action();
+        }
+    }
+
+    [Fact]
+    public void Executable_is_named_LanMessenger_with_windows_file_metadata()
+    {
+        var assembly = typeof(App).Assembly;
+
+        Assert.Equal("LanMessenger", assembly.GetName().Name);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyProductAttribute>()?.Product);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyTitleAttribute>()?.Title);
+        Assert.Equal("LAN Messenger",
+            assembly.GetCustomAttribute<System.Reflection.AssemblyDescriptionAttribute>()?.Description);
+        Assert.False(string.IsNullOrWhiteSpace(
+            assembly.GetCustomAttribute<System.Reflection.AssemblyCopyrightAttribute>()?.Copyright));
+        Assert.NotNull(assembly.GetName().Version);
+    }
+
+    private sealed class RecordingLauncher : LanMessenger.App.Services.IFileLauncher
+    {
+        public string? Revealed { get; private set; }
+
+        public void ShowInFolder(string path) => Revealed = path;
+    }
+
+    private sealed class FakeChat : LanMessenger.Core.Hosting.IChatService
+    {
+#pragma warning disable CS0067 // the interface requires these events; no test raises them
+        public LanMessenger.Core.Models.PeerInfo Self => null!;
+        public LanMessenger.Core.Peers.PeerRegistry Peers => null!;
+        public LanMessenger.Core.AppSettings Settings => null!;
+
+        public event EventHandler<LanMessenger.Core.Peers.PeerChange>? PeerChanged;
+        public event EventHandler<LanMessenger.Core.Models.ChatMessage>? MessageReceived;
+        public event EventHandler<LanMessenger.Core.Models.MessageStateChanged>? MessageStateChanged;
+        public event EventHandler<LanMessenger.Core.Hubs.FileOfferDto>? FileOfferReceived;
+        public event EventHandler<LanMessenger.Core.Hubs.TransferProgress>? TransferProgressChanged;
+#pragma warning restore CS0067
+
+        public Task<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>> SendTextAsync(
+            IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>>([]);
+
+        public Task<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>> GetConversationAsync(
+            string peerNodeId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>>([]);
+
+        public Task<IReadOnlyList<LanMessenger.Core.Storage.TransferRecord>> GetTransfersAsync(
+            string peerNodeId, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<LanMessenger.Core.Storage.TransferRecord>>([]);
+
+        public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
+        public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>> SendFilesAsync(
+            IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>>([]);
+
+        public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public void CancelTransfer(Guid transferId) { }
+        public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveSettingsAsync(LanMessenger.Core.AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+    }
+}
+
+public class AppExitTests
+{
+    [AvaloniaFact]
+    public async Task Exit_command_runs_the_graceful_shutdown_sequence_once_before_closing_the_lifetime()
+    {
+        var app = new App();
+        var steps = new List<string>();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetimeCloseCalls = 0;
+
+        app.ExitActionOverride = () => lifetimeCloseCalls++;
+        app.ShutdownWorkOverride = () =>
+        {
+            steps.Add("stop discovery");
+            steps.Add("stop hub");
+            return gate.Task;
+        };
+
+        try
+        {
+            app.ExitApplication();
+            app.ExitApplication(); // a second request (menu + tray + OS) must coalesce, not run twice
+
+            Assert.NotNull(app.ShutdownTask);
+            Assert.False(app.ShutdownTask!.IsCompleted);
+            Assert.Equal(0, lifetimeCloseCalls);
+
+            gate.SetResult();
+            await app.ShutdownTask;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(["stop discovery", "stop hub"], steps);
+            Assert.True(app.ShutdownComplete);
+            Assert.Equal(1, lifetimeCloseCalls);
+        }
+        finally
+        {
+            app.ExitActionOverride = null;
+            app.ShutdownWorkOverride = null;
+        }
+    }
+}

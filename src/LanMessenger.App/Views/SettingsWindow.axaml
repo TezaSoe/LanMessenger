@@ -1,0 +1,76 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LanMessenger.App.ViewModels"
+        x:Class="LanMessenger.App.Views.SettingsWindow"
+        x:DataType="vm:SettingsViewModel"
+        Title="Settings" Width="560" Height="680"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="20">
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
+                Spacing="8" Margin="0,16,0,0">
+      <Button Content="Cancel" Click="OnCancelClick"/>
+      <Button Content="Save" Classes="primary" Click="OnSaveClick"/>
+    </StackPanel>
+
+    <ScrollViewer>
+      <StackPanel Spacing="14">
+        <TextBlock Text="Identity" FontWeight="Bold"/>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Display name"/>
+          <TextBox Text="{Binding UserName}" Watermark="Your name"/>
+        </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Group"/>
+          <TextBox Text="{Binding GroupName}" Watermark="LanMessenger"/>
+          <TextBlock Text="Only peers in the same group are visible." FontSize="11" Opacity="0.6"/>
+        </StackPanel>
+
+        <TextBlock Text="Network" FontWeight="Bold" Margin="0,8,0,0"/>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+          <StackPanel Grid.Column="0" Spacing="4">
+            <TextBlock Text="Message port"/>
+            <NumericUpDown Value="{Binding HubPort}" Minimum="1" Maximum="65535" Increment="1"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4">
+            <TextBlock Text="Discovery port"/>
+            <NumericUpDown Value="{Binding DiscoveryPort}" Minimum="1" Maximum="65535" Increment="1"/>
+          </StackPanel>
+        </Grid>
+        <CheckBox Content="Broadcast discovery on the local network" IsChecked="{Binding EnableBroadcast}"/>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Manual peers (one IP or IP:port per line)"/>
+          <TextBox Text="{Binding ManualPeers}" AcceptsReturn="True" Height="64" Watermark="192.168.1.20"/>
+        </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Shared LAN key (optional)"/>
+          <TextBox Text="{Binding LanKey}" PasswordChar="•" Watermark="Leave empty to run unauthenticated"/>
+          <TextBlock Text="Every peer must use the same key. Changes need a restart."
+                     FontSize="11" Opacity="0.6"/>
+        </StackPanel>
+
+        <TextBlock Text="Files" FontWeight="Bold" Margin="0,8,0,0"/>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Download folder"/>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Grid.Column="0" Text="{Binding DownloadDirectory}" Watermark="Default Downloads/LanMessenger"/>
+            <Button Grid.Column="1" Content="Browse…" Click="OnBrowseClick"/>
+          </Grid>
+        </StackPanel>
+
+        <TextBlock Text="Appearance and behaviour" FontWeight="Bold" Margin="0,8,0,0"/>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Theme"/>
+          <ComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="180" HorizontalAlignment="Left"/>
+        </StackPanel>
+        <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
+        <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
+        <CheckBox Content="Check for updates automatically (at most once a day)"
+                  IsChecked="{Binding CheckForUpdates}"/>
+
+        <Border IsVisible="{Binding HasStatus}" Classes="card">
+          <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

@@ -1,0 +1,201 @@
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LanMessenger.App.Services;
+using LanMessenger.Core.Hosting;
+
+namespace LanMessenger.App.ViewModels;
+
+public partial class TransferViewModel : ObservableObject
+{
+    private readonly IChatService _chat;
+    private readonly IFileLauncher _launcher;
+
+    public TransferViewModel(IChatService chat, Guid transferId, string title, string peerName, string peerNodeId,
+        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null)
+    {
+        _chat = chat;
+        _launcher = launcher ?? new PlatformFileLauncher();
+        TransferId = transferId;
+        Title = title;
+        PeerName = peerName;
+        PeerNodeId = peerNodeId;
+        IsIncoming = incoming;
+        Timestamp = timestamp;
+        _state = incoming ? "offered" : "offered";
+    }
+
+    public Guid TransferId { get; }
+    public string Title { get; }
+    public string PeerName { get; }
+    public string PeerNodeId { get; }
+    public bool IsIncoming { get; }
+
+    /// <summary>Where a failed outgoing offer can be re-sent from; null for incoming or non-file items.</summary>
+    public string? RetryPath { get; init; }
+
+    /// <summary>Who a failed outgoing offer goes back to on Retry.</summary>
+    public string? RetryPeerNodeId { get; init; }
+
+    /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
+    public string Sender => IsIncoming ? PeerName : "You";
+
+    public DateTimeOffset Timestamp { get; }
+
+    [ObservableProperty]
+    private Avalonia.Media.IImage? _thumbnail;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StateLabel))]
+    [NotifyPropertyChangedFor(nameof(IsOfferPending))]
+    [NotifyPropertyChangedFor(nameof(CanCancel))]
+    [NotifyPropertyChangedFor(nameof(CanResume))]
+    [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
+    [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
+    private string _state;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Progress))]
+    [NotifyPropertyChangedFor(nameof(SizeLabel))]
+    private long _bytesTransferred;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Progress))]
+    [NotifyPropertyChangedFor(nameof(SizeLabel))]
+    private long _totalBytes;
+
+    [ObservableProperty]
+    private string? _fileName;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSavedPath))]
+    [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
+    [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
+    private string? _savedPath;
+
+    partial void OnSavedPathChanged(string? value) => LoadThumbnail(value);
+
+    /// <summary>
+    /// Small image preview for picture transfers. The file is read into memory and closed before the
+    /// decode runs off the UI thread, so no handle is held that would block deleting the image.
+    /// </summary>
+    private async void LoadThumbnail(string? path)
+    {
+        var bytes = ImagePreview.ReadBytes(path);
+        if (bytes is null)
+            return;
+        try
+        {
+            var bitmap = await Task.Run(() => ImagePreview.Decode(bytes));
+            if (bitmap is not null)
+                Thumbnail = bitmap;
+        }
+        catch { /* a broken image keeps the plain file row */ }
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    private string? _error;
+
+    public bool HasError => !string.IsNullOrEmpty(Error);
+    public bool HasSavedPath => !string.IsNullOrEmpty(SavedPath);
+
+    // A single file is saved as that file, a folder transfer as its folder: both are real.
+    private bool SavedPathExists => HasSavedPath && (File.Exists(SavedPath) || Directory.Exists(SavedPath));
+
+    public bool CanShowInFolder => IsIncoming && State == "completed" && SavedPathExists;
+    public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !SavedPathExists;
+    public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
+    public bool IsOfferPending => IsIncoming && State == "offered";
+    public bool CanCancel => IsIncoming && State is "offered" or "downloading";
+    /// <summary>Outgoing items can be pulled back while offered or in progress.</summary>
+    public bool CanCancelOutgoing => !IsIncoming && State is "offered" or "downloading";
+    public bool CanResume => IsIncoming && State is "cancelled" or "cancelledBySender" or "failed";
+    /// <summary>A failed offer can be sent again to the same peer.</summary>
+    public bool CanRetryOutgoing => !IsIncoming && State == "failed" && RetryPath is not null;
+    public string StateLabel => State switch
+    {
+        "offered" => IsIncoming ? "Waiting for your answer" : "Offered",
+        "accepted" => "Accepted",
+        "declined" => "Declined",
+        "downloading" => "Downloading",
+        "completed" => "Completed",
+        "skipped" => "Skipped",
+        "cancelled" => "Cancelled",
+        "cancelledBySender" => "Cancelled by the sender",
+        "failed" => "Failed",
+        _ => State
+    };
+
+    public string SizeLabel => TotalBytes > 0
+        ? $"{FormatBytes(BytesTransferred)} / {FormatBytes(TotalBytes)}"
+        : "";
+
+    [RelayCommand]
+    private void ShowSavedPathInFolder()
+    {
+        if (HasSavedPath)
+            _launcher.ShowInFolder(SavedPath!);
+    }
+
+    [RelayCommand]
+    private async Task AcceptAsync()
+    {
+        State = "downloading";
+        // The hub connect and the answer run off the UI thread: an unreachable or slow sender must
+        // not freeze the window while the transfer starts. Only the state update above touches the UI.
+        await Task.Run(() => _chat.AcceptFileOfferAsync(TransferId));
+    }
+
+    [RelayCommand]
+    private async Task RejectAsync()
+    {
+        State = "declined";
+        await _chat.RejectFileOfferAsync(TransferId);
+    }
+
+    [RelayCommand]
+    private async Task ResumeAsync()
+    {
+        await _chat.ResumeTransferAsync(TransferId);
+        State = "downloading";
+    }
+
+    [RelayCommand]
+    private void Cancel()
+    {
+        _chat.CancelTransfer(TransferId);
+        State = "cancelled";
+    }
+
+    /// <summary>Sender-side cancel: asks the core to pull the offer back, then marks the card cancelled.</summary>
+    [RelayCommand]
+    private async Task CancelOutgoingAsync()
+    {
+        await _chat.CancelOutgoingTransferAsync(TransferId);
+        State = "cancelled";
+    }
+
+    /// <summary>Sends a failed offer again, to the same peer and paths.</summary>
+    [RelayCommand]
+    private async Task RetryOutgoingAsync()
+    {
+        if (RetryPath is null || RetryPeerNodeId is null)
+            return;
+        State = "downloading";
+        await _chat.SendFilesAsync([RetryPeerNodeId], [RetryPath]);
+    }
+
+    private static string FormatBytes(long value)
+    {
+        string[] units = ["B", "KB", "MB", "GB"];
+        double size = value;
+        var unit = 0;
+        while (size >= 1024 && unit < units.Length - 1)
+        {
+            size /= 1024;
+            unit++;
+        }
+        return string.Create(CultureInfo.InvariantCulture, $"{size:0.#} {units[unit]}");
+    }
+}

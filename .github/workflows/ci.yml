@@ -33,13 +33,13 @@ jobs:
           cache-dependency-path: '**/packages.lock.json'
 
       - name: Restore (locked)
-        run: dotnet restore Messenger.slnx --locked-mode
+        run: dotnet restore LanMessenger.slnx --locked-mode
 
       - name: Build
-        run: dotnet build Messenger.slnx -c Release --no-restore
+        run: dotnet build LanMessenger.slnx -c Release --no-restore
 
       - name: Test
-        run: dotnet test Messenger.slnx -c Release --no-build --logger "trx;LogFileName=results.trx"
+        run: dotnet test LanMessenger.slnx -c Release --no-build --logger "trx;LogFileName=results.trx"
 
       - name: Upload test results
         if: always()
@@ -82,7 +82,7 @@ jobs:
           cache-dependency-path: '**/packages.lock.json'
 
       - name: Restore (locked)
-        run: dotnet restore Messenger.slnx --locked-mode
+        run: dotnet restore LanMessenger.slnx --locked-mode
 
       - name: Resolve version (tag builds)
         shell: bash
