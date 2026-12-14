@@ -11,12 +11,12 @@ machines and a release run on GitHub-hosted runners.
 ## Layout
 
 - `legacy/` — the original WPF/.NET Framework 4.5.2 app, moved here unchanged for reference.
-- `src/Messenger.Core` (`net10.0`) — discovery, peer registry, hub + client connections,
+- `src/LanMessenger.Core` (`net10.0`) — discovery, peer registry, hub + client connections,
   messaging, file transfer, persistence, models. No UI references.
-- `src/Messenger.App` (`net10.0`, Avalonia) — desktop UI, MVVM with CommunityToolkit.Mvvm.
-- `tests/Messenger.Core.Tests` (xUnit) — in-process multi-node integration tests.
-- `tests/Messenger.App.Tests` (Avalonia.Headless + xUnit).
-- `Messenger.slnx`, `Directory.Packages.props` (central package versions), `dotnet-tools.json`.
+- `src/LanMessenger.App` (`net10.0`, Avalonia) — desktop UI, MVVM with CommunityToolkit.Mvvm.
+- `tests/LanMessenger.Core.Tests` (xUnit) — in-process multi-node integration tests.
+- `tests/LanMessenger.App.Tests` (Avalonia.Headless + xUnit).
+- `LanMessenger.slnx`, `Directory.Packages.props` (central package versions), `dotnet-tools.json`.
 
 ## Done
 
@@ -54,7 +54,7 @@ Phase 7 — packaging and CI (done in this tree):
 - macOS: `.app` bundle built on macOS only — `build/macos/Info.plist` (with
   `NSLocalNetworkUsageDescription`), `.icns` from `build/assets/messenger.png` via sips/iconutil,
   ad-hoc `codesign`, zipped with `ditto`. Elsewhere the osx RIDs are zipped as plain output.
-- Linux: tar.gz with `Messenger`, `Messenger.desktop` and `messenger.png`. Windows: zip.
+- Linux: tar.gz with `LanMessenger`, `LanMessenger.desktop` and `lanmessenger.png`. Windows: zip.
 - `.github/workflows/ci.yml`: build + test on Ubuntu/Windows/macOS on every push and PR;
   packaging matrix for the five RIDs on `v*` tags and manual runs, each uploaded as an artifact.
 - `README.md`: requirements, ports, run, two instances locally, publishing and Gatekeeper notes.
@@ -77,8 +77,8 @@ Phase 7 — before a real release:
 ## Build and test
 
 ```
-dotnet build Messenger.slnx
-dotnet test  Messenger.slnx
+dotnet build LanMessenger.slnx
+dotnet test  LanMessenger.slnx
 ```
 
 ## Rollback

@@ -2,17 +2,17 @@
 
 ## Layout
 
-- `src/Messenger.Core` — discovery, peers, hub and hub client, messaging, transfers, storage, updates.
-- `src/Messenger.App` — Avalonia desktop UI, view models, tray, activation hooks, About/Settings.
-- `tests/Messenger.Core.Tests`, `tests/Messenger.App.Tests` — xUnit (`dotnet test Messenger.slnx`).
+- `src/LanMessenger.Core` — discovery, peers, hub and hub client, messaging, transfers, storage, updates.
+- `src/LanMessenger.App` — Avalonia desktop UI, view models, tray, activation hooks, About/Settings.
+- `tests/LanMessenger.Core.Tests`, `tests/LanMessenger.App.Tests` — xUnit (`dotnet test LanMessenger.slnx`).
 - `build/` — publish scripts, macOS `Info.plist`, Linux `.desktop` entry, icon.
 - `legacy/` — the original WPF/.NET Framework app; not built by the solution.
 
 ## Build and test
 
 ```bash
-dotnet build Messenger.slnx
-dotnet test Messenger.slnx
+dotnet build LanMessenger.slnx
+dotnet test LanMessenger.slnx
 ```
 
 The suite is deterministic: timers are driven by a `FakeTimeProvider` and no test waits on the wall
@@ -22,7 +22,7 @@ clock. Integration tests that need a hub reserve their ports through a fixture.
 
 `VERSION` at the repository root is the only place the version is written. `Directory.Build.props`
 reads it into `Version`, `AssemblyVersion`, `FileVersion` and `InformationalVersion` for
-`Messenger.App`, and a build target stamps the short commit and the UTC build date as assembly
+`LanMessenger.App`, and a build target stamps the short commit and the UTC build date as assembly
 metadata. `Services/AppInfo` reads them back, so the status line, Help → About, the "already running"
 dialog and the packages all agree. `-p:Version=…` (what the publish scripts pass) still wins.
 
@@ -33,7 +33,7 @@ tag `v<version>`.
 
 Versions are pinned centrally in `Directory.Packages.props`; every SDK project keeps a committed
 `packages.lock.json` and CI restores with `--locked-mode`. After changing a version run
-`dotnet restore Messenger.slnx --force-evaluate` and commit the changed lock files.
+`dotnet restore LanMessenger.slnx --force-evaluate` and commit the changed lock files.
 
 ## Packaging
 
@@ -54,7 +54,7 @@ publish output.
 ## Release checklist
 
 1. Bump `VERSION` and add the `CHANGELOG.md` section (both committed).
-2. `dotnet test Messenger.slnx` — 0 failed, 0 skipped.
+2. `dotnet test LanMessenger.slnx` — 0 failed, 0 skipped.
 3. Merge to `master`.
 4. `git tag v1.0.0 && git push origin v1.0.0`.
 5. CI runs the tests on Ubuntu/Windows/macOS, packages all five RIDs with the version in the file

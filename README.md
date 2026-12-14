@@ -1,8 +1,8 @@
 # LAN Messenger
 
-[![CI](https://github.com/TezaSoe/Messenger/actions/workflows/ci.yml/badge.svg)](https://github.com/TezaSoe/Messenger/actions/workflows/ci.yml)
+[![CI](https://github.com/TezaSoe/LanMessenger/actions/workflows/ci.yml/badge.svg)](https://github.com/TezaSoe/LanMessenger/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Latest release](https://img.shields.io/github/v/release/TezaSoe/Messenger?label=download)](https://github.com/TezaSoe/Messenger/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/TezaSoe/LanMessenger?label=download)](https://github.com/TezaSoe/LanMessenger/releases/latest)
 
 A serverless messenger for your local network, in the spirit of [IP Messenger](https://ipmsg.org).
 Every node is both a client and a server: peers find each other over UDP broadcast and messages,
@@ -13,7 +13,7 @@ cloud, no configuration — start it on two machines on the same network and the
 
 ## Download and install
 
-Get the newest build from **[GitHub Releases](https://github.com/TezaSoe/Messenger/releases/latest)**.
+Get the newest build from **[GitHub Releases](https://github.com/TezaSoe/LanMessenger/releases/latest)**.
 Each release has five packages; pick the runtime for your machine:
 
 | Your machine | Download | What you get |
@@ -93,7 +93,7 @@ logged at Information level in the data folder's `logs/messenger-*.log`.
 
 A Dock or Finder click on a running app is a reopen request. Every activation event, the macOS
 reopen hook and every show request are logged at Information level under the category
-`Messenger.App.Activation`, e.g.:
+`LanMessenger.App.Activation`, e.g.:
 
 ```text
 Activation: Reopen received.
@@ -124,18 +124,18 @@ keep the newest 7 files.
 Requires the .NET 10 SDK. The version comes from the `VERSION` file at the repository root.
 
 ```bash
-dotnet build Messenger.slnx
-dotnet test Messenger.slnx
-dotnet run --project src/Messenger.App
+dotnet build LanMessenger.slnx
+dotnet test LanMessenger.slnx
+dotnet run --project src/LanMessenger.App
 ```
 
 Two instances on one machine (each needs its own data directory and ports):
 
 ```bash
 # Linux: XDG_DATA_HOME selects the data directory
-XDG_DATA_HOME=/tmp/lan-messenger-2 dotnet run --project src/Messenger.App
+XDG_DATA_HOME=/tmp/lan-messenger-2 dotnet run --project src/LanMessenger.App
 # Windows (PowerShell)
-$env:LOCALAPPDATA = "$env:TEMP\lan-messenger-2"; dotnet run --project src/Messenger.App
+$env:LOCALAPPDATA = "$env:TEMP\lan-messenger-2"; dotnet run --project src/LanMessenger.App
 ```
 
 Then set different discovery/hub ports for the second instance in Settings.
@@ -182,9 +182,9 @@ commit is on `master`.
 
 ## Layout
 
-- `src/Messenger.Core` — discovery, peers, hub and hub client, messaging, transfers, storage, update check.
-- `src/Messenger.App` — Avalonia desktop UI.
-- `tests/` — xUnit suites (`Messenger.Core.Tests`, `Messenger.App.Tests`).
+- `src/LanMessenger.Core` — discovery, peers, hub and hub client, messaging, transfers, storage, update check.
+- `src/LanMessenger.App` — Avalonia desktop UI.
+- `tests/` — xUnit suites (`LanMessenger.Core.Tests`, `LanMessenger.App.Tests`).
 - `build/` — publish scripts, macOS `Info.plist`, Linux `.desktop` entry, app icon.
 - `docs/` — user and developer documentation.
 - `legacy/` — the original WPF/.NET Framework app, kept for reference.

@@ -8,7 +8,7 @@
     VERSION at the repository root is the single source of truth for the app version. A command
     line -p:Version=... (used by the publish scripts and tag builds) still wins.
   -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Messenger.App'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'LanMessenger.App'">
     <AppVersion Condition="'$(Version)' != ''">$(Version)</AppVersion>
     <AppVersion Condition="'$(AppVersion)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</AppVersion>
     <Version>$(AppVersion)</Version>
@@ -19,7 +19,7 @@
 
   <!-- Stamps the commit and build date into the assembly for Help > About. -->
   <Target Name="AppendGitBuildInfo" BeforeTargets="GetAssemblyAttributes"
-          Condition="'$(MSBuildProjectName)' == 'Messenger.App'">
+          Condition="'$(MSBuildProjectName)' == 'LanMessenger.App'">
     <Exec Command="git rev-parse --short HEAD"
           WorkingDirectory="$(MSBuildThisFileDirectory)"
           ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low"

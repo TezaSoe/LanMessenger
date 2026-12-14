@@ -12,11 +12,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT="$ROOT/src/Messenger.App/Messenger.App.csproj"
+PROJECT="$ROOT/src/LanMessenger.App/LanMessenger.App.csproj"
 VERSION="${VERSION:-$(tr -d '[:space:]' < "$ROOT/VERSION")}"
 WORK="$ROOT/build/out"
 ARTIFACTS="$ROOT/artifacts"
-ICON_PNG="$ROOT/build/assets/messenger.png"
+ICON_PNG="$ROOT/build/assets/lanmessenger.png"
 
 RIDS=("$@")
 if [ ${#RIDS[@]} -eq 0 ]; then
@@ -58,8 +58,8 @@ package_linux() {
     local pkg="$stage/LanMessenger-$VERSION-$rid"
     mkdir -p "$pkg"
     cp -r "$out"/. "$pkg"/
-    cp "$ROOT/build/linux/messenger.desktop" "$pkg/LanMessenger.desktop"
-    cp "$ICON_PNG" "$pkg/messenger.png"
+    cp "$ROOT/build/linux/lanmessenger.desktop" "$pkg/LanMessenger.desktop"
+    cp "$ICON_PNG" "$pkg/lanmessenger.png"
     chmod +x "$pkg/LanMessenger"
     local tar="$ARTIFACTS/LanMessenger-$VERSION-$rid.tar.gz"
     rm -f "$tar"

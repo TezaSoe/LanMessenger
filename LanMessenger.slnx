@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LanMessenger.App/LanMessenger.App.csproj" />
+    <Project Path="src/LanMessenger.Core/LanMessenger.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LanMessenger.App.Tests/LanMessenger.App.Tests.csproj" />
+    <Project Path="tests/LanMessenger.Core.Tests/LanMessenger.Core.Tests.csproj" />
+  </Folder>
+</Solution>

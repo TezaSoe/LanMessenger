@@ -1,6 +1,6 @@
 # Architecture
 
-## Single instance (src/Messenger.Core/Instance)
+## Single instance (src/LanMessenger.Core/Instance)
 - `InstanceLock` opens `instance.lock` in the app data folder with `FileShare.None`. The OS releases it
   on process exit, so a crash never leaves a blocking lock.
 - `InstanceServer` / `InstanceClient` speak one newline-delimited JSON message per connection over a

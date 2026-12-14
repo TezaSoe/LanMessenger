@@ -19,16 +19,16 @@ flowchart LR
 
 | Component | Project | Responsibility |
 | --- | --- | --- |
-| Desktop UI | `Messenger.App` (Avalonia) | windows, view models, tray, activation/reopen, About and Settings |
-| Chat service | `Messenger.App/…/IChatService` → `Messenger.Core/Hosting/MessengerNode` | one façade the UI uses; owns the node lifecycle |
-| Discovery | `Messenger.Core/Discovery/UdpDiscoveryService` | UDP announce/reply/BYE, heartbeat, expiry |
-| Peers | `Messenger.Core/Peers/PeerRegistry` | known peers, address selection per peer |
-| Hub | `Messenger.Core/Hubs/MessengerHub` (ASP.NET Core SignalR on Kestrel) | messaging, receipts, offers, transfer signalling |
-| Hub client | `Messenger.Core/Peers/HubConnectionPool` | outgoing connections per peer, connect timeouts |
-| Messaging | `Messenger.Core/Messaging/MessageService` | store, outbox, retry, delivery states |
-| Transfers | `Messenger.Core/Transfers/FileTransferService` | offer/accept, streaming, resume, SHA-256, stall timeout |
-| Storage | `Messenger.Core/Storage` (EF Core + SQLite) | messages, transfers, settings JSON |
-| Updates | `Messenger.Core/Updates` | GitHub release check, semantic version compare |
+| Desktop UI | `LanMessenger.App` (Avalonia) | windows, view models, tray, activation/reopen, About and Settings |
+| Chat service | `LanMessenger.App/…/IChatService` → `LanMessenger.Core/Hosting/MessengerNode` | one façade the UI uses; owns the node lifecycle |
+| Discovery | `LanMessenger.Core/Discovery/UdpDiscoveryService` | UDP announce/reply/BYE, heartbeat, expiry |
+| Peers | `LanMessenger.Core/Peers/PeerRegistry` | known peers, address selection per peer |
+| Hub | `LanMessenger.Core/Hubs/LanMessengerHub` (ASP.NET Core SignalR on Kestrel) | messaging, receipts, offers, transfer signalling |
+| Hub client | `LanMessenger.Core/Peers/HubConnectionPool` | outgoing connections per peer, connect timeouts |
+| Messaging | `LanMessenger.Core/Messaging/MessageService` | store, outbox, retry, delivery states |
+| Transfers | `LanMessenger.Core/Transfers/FileTransferService` | offer/accept, streaming, resume, SHA-256, stall timeout |
+| Storage | `LanMessenger.Core/Storage` (EF Core + SQLite) | messages, transfers, settings JSON |
+| Updates | `LanMessenger.Core/Updates` | GitHub release check, semantic version compare |
 
 ## Data flow: a message
 
