@@ -48,6 +48,17 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         messaging.MessageStateChanged += (_, change) => MessageStateChanged?.Invoke(this, change);
         transfers.OfferReceived += (_, offer) => FileOfferReceived?.Invoke(this, offer);
         transfers.ProgressChanged += (_, progress) => TransferProgressChanged?.Invoke(this, progress);
+
+        // A cleanly closed hub connection is a hint the peer quit without a BYE (or the BYE was
+        // lost): ask discovery to re-check it instead of waiting out the heartbeat expiry. The peer
+        // is only removed once a re-check confirms it is gone.
+        connections.PeerConnectionClosed += async nodeId =>
+        {
+            var peer = peers.Find(nodeId);
+            if (peer is null)
+                return;
+            await Discovery.ReCheckAsync(peer).ConfigureAwait(false);
+        };
     }
 
     public MessengerOptions Options { get; }

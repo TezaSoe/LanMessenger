@@ -15,6 +15,7 @@ public class MessagingTests
     private sealed class UnreachableConnection : IPeerConnection
     {
         public HubConnectionState State => HubConnectionState.Disconnected;
+        public event EventHandler? Closed;
 
         public Task StartAsync(CancellationToken ct = default) =>
             throw new TimeoutException("peer is unreachable");
@@ -192,6 +193,7 @@ public class MessagingTests
     private sealed class ClosesAfterHandshakeConnection : IPeerConnection
     {
         public HubConnectionState State => HubConnectionState.Disconnected;
+        public event EventHandler? Closed;
 
         public Task StartAsync(CancellationToken ct = default) => Task.CompletedTask;
 

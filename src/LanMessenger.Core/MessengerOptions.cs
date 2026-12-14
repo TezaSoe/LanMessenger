@@ -17,8 +17,8 @@ public sealed class MessengerOptions
     /// <summary>Extra hosts probed by discovery (used for manual peers and tests).</summary>
     public List<string> UnicastTargets { get; } = [];
 
-    public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(10);
-    public TimeSpan PeerTimeout { get; set; } = TimeSpan.FromSeconds(35);
+    public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(5);
+    public TimeSpan PeerTimeout { get; set; } = TimeSpan.FromSeconds(15);
     public TimeSpan OfferLifetime { get; set; } = TimeSpan.FromMinutes(30);
     public TimeSpan OutboxRetryInterval { get; set; } = TimeSpan.FromSeconds(10);
 

@@ -4,6 +4,7 @@ using LanMessenger.Core.Discovery;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Networking;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace LanMessenger.Core.Tests;
@@ -172,14 +173,71 @@ public class DiscoveryTests
         while (await ReceiveAnnouncementAsync(listener, auth, TimeSpan.FromMilliseconds(700)) is { } packet)
             afterQuit.Add(packet);
 
-        var bye = Assert.Single(afterQuit, packet => packet.Type == "bye");
-        Assert.Equal("Quitter", bye.UserName);
+        var byes = afterQuit.Where(packet => packet.Type == "bye").ToList();
+        Assert.Equal(3, byes.Count); // the farewell burst: one lost datagram must not leave a ghost
+        Assert.All(byes, bye => Assert.Equal("Quitter", bye.UserName));
         var byeIndex = afterQuit.FindIndex(packet => packet.Type == "bye");
         // Anything read earlier may still be a heartbeat that was in flight; nothing may follow the BYE.
         for (var i = byeIndex + 1; i < afterQuit.Count; i++)
             Assert.NotEqual("hello", afterQuit[i].Type);
     }
 
+    [Fact]
+    public async Task Repeated_BYEs_are_idempotent_and_still_remove_a_peer()
+    {
+        // One BYE removes the peer; a second (the burst retries, or a receiver that got the same
+        // datagram twice) must be a harmless no-op, not an exception or a duplicate event.
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+
+        Assert.True(await TestCluster.WaitUntilAsync(() => a.Peers.Find(b.Self.NodeId) is not null));
+
+        var removed = 0;
+        a.Peers.Changed += (_, change) => { if (change.Removed) removed++; };
+
+        for (var i = 0; i < 3; i++)
+            await a.Discovery.StopAsync();
+
+        Assert.Equal(1, removed);
+        Assert.Null(a.Peers.Find(b.Self.NodeId));
+    }
+
+    [Fact]
+    public void Heartbeat_and_expiry_defaults_are_five_and_fifteen_seconds()
+    {
+        var options = new MessengerOptions();
+
+        Assert.Equal(TimeSpan.FromSeconds(5), options.HeartbeatInterval);
+        Assert.Equal(TimeSpan.FromSeconds(15), options.PeerTimeout);
+        Assert.Equal(3 * options.HeartbeatInterval, options.PeerTimeout); // "3 missed heartbeats"
+    }
+
+    [Fact]
+    public async Task A_peer_gone_without_BYE_is_expired_after_three_missed_heartbeats()
+    {
+        // Crash/power loss: no BYE arrives, so the heartbeat expiry is the backstop. With the 5 s /
+        // 15 s defaults a silent peer is gone in at most 15 s instead of the old 35 s.
+        await using var cluster = new TestCluster();
+        var clock = new FakeTimeProvider();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromSeconds(5));
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromSeconds(5));
+
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
+
+        var removed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Peers.Changed += (_, change) => { if (change.Removed) removed.TrySetResult(change.Peer.NodeId); };
+
+        // Crash = no more heartbeats and no BYE. Advance past PeerTimeout (2 s in the cluster, 15 s
+        // in production) and the expiry loop must remove the peer — at 3 missed heartbeats, not 35 s.
+        clock.Advance(a.Options.PeerTimeout + TimeSpan.FromSeconds(1));
+
+        Assert.True(await TestCluster.WaitUntilAsync(() => a.Peers.Find(b.Self.NodeId) is null));
+        Assert.Equal(b.Self.NodeId, await removed.Task.WaitAsync(TimeSpan.FromSeconds(8)));
+    }
     private static async Task<DiscoveryAnnouncement?> ReceiveAnnouncementAsync(UdpClient listener,
         LanMessenger.Core.Security.LanKeyAuthenticator auth, TimeSpan timeout)
     {

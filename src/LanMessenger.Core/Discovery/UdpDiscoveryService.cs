@@ -39,6 +39,9 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
         _logger = logger;
     }
 
+    private const int ByeBurstCount = 3;
+    private static readonly TimeSpan ByeBurstGap = TimeSpan.FromMilliseconds(50);
+
     public event EventHandler<PeerInfo>? PeerSeen;
 
     public Task StartAsync(CancellationToken ct = default)
@@ -65,23 +68,32 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
         if (socket is null || Interlocked.Exchange(ref _stopped, 1) == 1)
             return;
 
-        // Order matters for a clean quit: timers first (no heartbeat after the farewell), then one
-        // bounded BYE, then the socket and loops. Every step is logged with a timestamp.
+        // Order matters for a clean quit: timers first (no heartbeat after the farewell), then a
+        // short burst of BYEs on every broadcast address (a single UDP datagram is best-effort: one
+        // lost packet used to leave peers showing us online until the heartbeat expiry), then the
+        // socket and loops. The whole farewell is bounded so exit is never noticeably delayed.
         _logger.LogInformation("Shutdown: discovery stopping; cancelling heartbeat and expiry timers");
         await _cts.CancelAsync().ConfigureAwait(false);
 
-        _logger.LogInformation("Shutdown: sending BYE (timeout {Timeout})", _options.ByeTimeout);
+        _logger.LogInformation("Shutdown: sending BYE burst ({Count}, {Timeout} total)", ByeBurstCount, _options.ByeTimeout);
         var bye = CreateAnnouncement("bye");
         using (var byeCts = new CancellationTokenSource(_options.ByeTimeout))
         {
             try
             {
-                await SendAnnouncementAsync(bye, null, byeCts.Token).ConfigureAwait(false);
-                _logger.LogInformation("Shutdown: BYE sent");
+                for (var attempt = 1; attempt <= ByeBurstCount; attempt++)
+                {
+                    if (byeCts.Token.IsCancellationRequested)
+                        break;
+                    await SendAnnouncementAsync(bye, null, byeCts.Token).ConfigureAwait(false);
+                    _logger.LogInformation("Shutdown: BYE {Attempt}/{Count} sent", attempt, ByeBurstCount);
+                    if (attempt < ByeBurstCount)
+                        await Task.Delay(ByeBurstGap, byeCts.Token).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException)
             {
-                _logger.LogWarning("Shutdown: BYE timed out after {Timeout}", _options.ByeTimeout);
+                _logger.LogWarning("Shutdown: BYE burst stopped early (timeout {Timeout})", _options.ByeTimeout);
             }
             catch (Exception ex)
             {
@@ -107,6 +119,23 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
 
     public Task SendAsync(string type, IEnumerable<IPEndPoint>? unicast, CancellationToken ct) =>
         SendAnnouncementAsync(CreateAnnouncement(type), unicast, ct);
+
+    /// <summary>
+    /// Re-check a peer whose hub connection closed cleanly: a unicast hello makes them answer
+    /// hello_ack (which re-registers them) or stay silent, after which the heartbeat expiry removes
+    /// them on the normal schedule instead of the hint removing a possibly-alive peer outright.
+    /// </summary>
+    public Task ReCheckAsync(PeerInfo peer, CancellationToken ct = default)
+    {
+        _logger.LogInformation("Discovery: re-checking {NodeId} ({Name}) after its hub connection closed",
+            peer.NodeId, peer.UserName);
+        // Unicast to the address the peer last announced, so only they re-register.
+        var address = peer.PrimaryAddress;
+        IEnumerable<IPEndPoint>? unicast = null;
+        if (!string.IsNullOrEmpty(address) && IPAddress.TryParse(address, out var ip))
+            unicast = [new IPEndPoint(ip, peer.HubPort)];
+        return SendAnnouncementAsync(CreateAnnouncement("hello"), unicast, ct);
+    }
 
     private DiscoveryAnnouncement CreateAnnouncement(string type) => new()
     {
@@ -196,7 +225,9 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
 
             if (packet.Type == "bye")
             {
-                _peers.Remove(packet.NodeId);
+                _logger.LogInformation("Discovery: BYE received from {NodeId} ({Name}); removing the peer now",
+                    packet.NodeId, packet.UserName);
+                _peers.Remove(packet.NodeId); // idempotent: repeated BYEs find nothing and do nothing
                 continue;
             }
 

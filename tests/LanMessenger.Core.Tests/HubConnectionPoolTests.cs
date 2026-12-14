@@ -15,6 +15,7 @@ public class HubConnectionPoolTests
         public FakeConnection(HubConnectionState state) => State = state;
 
         public HubConnectionState State { get; set; }
+        public event EventHandler? Closed;
         public bool Disposed { get; private set; }
 
         public Task StartAsync(CancellationToken ct = default)
@@ -41,6 +42,7 @@ public class HubConnectionPoolTests
     private sealed class UnresponsiveConnection : IPeerConnection
     {
         public HubConnectionState State => HubConnectionState.Connecting;
+        public event EventHandler? Closed;
         public bool Disposed { get; private set; }
 
         public Task StartAsync(CancellationToken ct = default)
@@ -68,6 +70,7 @@ public class HubConnectionPoolTests
     private sealed class ClosesAfterHandshakeConnection : IPeerConnection
     {
         public HubConnectionState State { get; private set; } = HubConnectionState.Disconnected;
+        public event EventHandler? Closed;
         public bool Disposed { get; private set; }
 
         public Task StartAsync(CancellationToken ct = default)

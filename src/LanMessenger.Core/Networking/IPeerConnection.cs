@@ -10,6 +10,9 @@ public interface IPeerConnection : IAsyncDisposable
 {
     HubConnectionState State { get; }
 
+    /// <summary>Raised once when the underlying hub connection closes cleanly — a hint that the peer may be gone.</summary>
+    event EventHandler? Closed;
+
     Task StartAsync(CancellationToken ct = default);
 
     Task InvokeAsync(string method, object?[] args, CancellationToken ct = default);
@@ -20,9 +23,15 @@ public sealed class SignalRPeerConnection : IPeerConnection
 {
     private readonly HubConnection _connection;
 
-    public SignalRPeerConnection(HubConnection connection) => _connection = connection;
+    public SignalRPeerConnection(HubConnection connection)
+    {
+        _connection = connection;
+        _connection.Closed += _ => { Closed?.Invoke(this, EventArgs.Empty); return Task.CompletedTask; };
+    }
 
     public HubConnectionState State => _connection.State;
+
+    public event EventHandler? Closed;
 
     public Task StartAsync(CancellationToken ct = default) => _connection.StartAsync(ct);
 

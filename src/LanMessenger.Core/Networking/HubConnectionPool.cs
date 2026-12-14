@@ -9,6 +9,8 @@ namespace LanMessenger.Core.Networking;
 
 public sealed class HubConnectionPool : IAsyncDisposable
 {
+    /// <summary>A peer's hub connection closed cleanly; receivers use it to re-check the peer.</summary>
+    public event Func<string, Task>? PeerConnectionClosed;
     private readonly ConcurrentDictionary<string, IPeerConnection> _connections = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _connectGate = new(1, 1);
     private readonly NodeIdentity _identity;
@@ -60,6 +62,14 @@ public sealed class HubConnectionPool : IAsyncDisposable
 
                 var connection = Build(peer);
                 _connections[peer.NodeId] = connection;
+                // A cleanly closed connection is a hint the peer may have quit: let the registry
+                // re-check it (the peer is only removed if the heartbeat expiry also agrees).
+                connection.Closed += async (_, _) =>
+                {
+                    _logger.LogInformation("Peer {NodeId}'s hub connection closed cleanly; re-checking it", peer.NodeId);
+                    if (PeerConnectionClosed is { } handler)
+                        await handler(peer.NodeId).ConfigureAwait(false);
+                };
                 try
                 {
                     await StartAsync(connection, peer, ct).ConfigureAwait(false);
