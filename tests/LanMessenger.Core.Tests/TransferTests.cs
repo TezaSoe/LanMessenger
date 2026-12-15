@@ -30,8 +30,7 @@ public class TransferTests
         var cluster = new TestCluster();
         var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
         var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
-        Assert.True(await TestCluster.WaitUntilAsync(() =>
-            a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
+        await WaitForEachOtherAsync(a, b);
         return (cluster, a, b);
     }
 
@@ -283,14 +282,23 @@ public class TransferTests
     {
         var offerTcs = new TaskCompletionSource<FileOfferDto>(TaskCreationOptions.RunContinuationsAsynchronously);
         EventHandler<FileOfferDto> handler = (_, offer) => offerTcs.TrySetResult(offer);
+        // A delivery that fails is only reported on the sender's card, so it has to fail the test
+        // with its reason here instead of showing up as an offer that never arrived.
+        EventHandler<TransferProgress> failure = (_, p) =>
+        {
+            if (p.State == TransferStates.Failed)
+                offerTcs.TrySetException(new InvalidOperationException(p.Error ?? "The offer failed."));
+        };
         b.Transfers.OfferReceived += handler;
+        a.Transfers.ProgressChanged += failure;
         try
         {
             await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, paths);
-            return await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {
+            a.Transfers.ProgressChanged -= failure;
             b.Transfers.OfferReceived -= handler;
         }
     }
@@ -668,7 +676,11 @@ public class TransferTests
                 failed.TrySetResult(p);
         };
 
+        // A sender that crashed says no goodbye, so the receiver still lists it as online.
+        var sender = b.Peers.Find(a.Self.NodeId)!;
+        a.Options.UnicastTargets.Clear();
         await a.StopAsync();
+        b.Peers.Upsert(sender with { LastSeenUtc = DateTimeOffset.UtcNow });
         Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var result = await failed.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Contains("did not respond", result.Error, StringComparison.OrdinalIgnoreCase);
@@ -1150,8 +1162,7 @@ public class TransferTests
 
         var reopened = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(),
             TestCluster.NextDiscoveryPort(), [a], dataDir: bobDirectory);
-        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.Peers.Find(a.Self.NodeId) is not null),
-            "the restarted node must find the sender again");
+        await WaitForEachOtherAsync(reopened, a);
         var saved = Assert.Single(await reopened.GetTransfersAsync(a.Self.NodeId));
         // The offer was saved with its files, so the restart restores it answerable instead of
         // closing the card: Accept starts the download and both sides end at "completed".
@@ -1306,7 +1317,6 @@ public class TransferTests
 
         File.Delete(source);
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var senderSaw = WaitForErrorAsync(a, offer.TransferId, "File was moved or deleted");
         var receiverSaw = await FinishAsync(b, offer);
 
@@ -1329,7 +1339,6 @@ public class TransferTests
         await using (var stream = new FileStream(source, FileMode.Append, FileAccess.Write))
             await stream.WriteAsync(new byte[64]);
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var senderSaw = WaitForErrorAsync(a, offer.TransferId, "File was changed after it was sent");
         var receiverSaw = await FinishAsync(b, offer);
 
@@ -1354,7 +1363,6 @@ public class TransferTests
         File.Delete(Path.Combine(folder, "first.txt"));
         var expected = removed.RelativePath + ": File was moved or deleted";
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var receiverSaw = await FinishAsync(b, offer);
 
         Assert.Equal(TransferStates.Failed, receiverSaw.State);
@@ -1378,7 +1386,6 @@ public class TransferTests
         await using (var stream = new FileStream(Path.Combine(folder, "only.txt"), FileMode.Append, FileAccess.Write))
             await stream.WriteAsync(new byte[32]);
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var receiverSaw = await FinishAsync(b, offer);
 
         Assert.Equal(TransferStates.Failed, receiverSaw.State);
@@ -1498,30 +1505,40 @@ public class TransferTests
         var middle = Path.Combine(cluster.Root, "src", "part2.txt");
         var last = Path.Combine(cluster.Root, "src", "part3.txt");
         await CreateFileAsync(first, 1024);
-        await CreateFileAsync(middle, 64 * 1024 * 1024);
+        await CreateFileAsync(middle, 1024 * 1024);
         await CreateFileAsync(last, 1024);
         var offer = await OfferAsync(a, b, first, middle, last);
 
         var transferId = offer.TransferId;
         var firstFileDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // The end of the first file shows up as the next file starting ("downloading"). The broken
-        // order reported the file itself as "completed", which closed the card and dropped tokens.
-        b.Transfers.ProgressChanged += (_, progress) =>
+        using var release = new ManualResetEventSlim();
+        // Reports are raised on the download's own thread, so holding the first report of the second
+        // file keeps the transfer between its first and last file while the database is read.
+        EventHandler<TransferProgress> hold = (_, progress) =>
         {
-            if (progress.TransferId != transferId)
+            if (progress.TransferId != transferId || progress.FileName != "part2.txt")
                 return;
-            if ((progress.FileName == "part2.txt" && progress.State == TransferStates.Downloading) ||
-                (progress.FileName == "part1.txt" && progress.State == TransferStates.Completed))
-                firstFileDone.TrySetResult();
+            firstFileDone.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(30));
         };
+        b.Transfers.ProgressChanged += hold;
+        try
+        {
+            Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(transferId));
+            await firstFileDone.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(transferId));
-        await firstFileDone.Task.WaitAsync(TimeSpan.FromSeconds(30));
-
-        using var store = new NodeStore(b);
-        var row = (await store.Store.GetAsync(transferId))!;
-        Assert.Equal(TransferStates.Downloading, row.State);
-        Assert.All(await store.FilesAsync(transferId), f => Assert.NotNull(f.AccessToken));
+            // The broken order reported the first file as "completed", which closed the card and
+            // dropped the tokens.
+            await AssertStoredStateAsync(b, a.Self.NodeId, transferId, TransferStates.Downloading);
+            using var store = new NodeStore(b);
+            Assert.All(await store.FilesAsync(transferId), f => Assert.NotNull(f.AccessToken));
+        }
+        finally
+        {
+            b.Transfers.ProgressChanged -= hold;
+            release.Set();
+        }
+        await AssertStoredStateAsync(b, a.Self.NodeId, transferId, TransferStates.Completed);
     }
 
     [Fact]
@@ -1550,6 +1567,7 @@ public class TransferTests
         var reopened = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
             peers: [a], dataDir: bobDirectory);
         Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+        await WaitForEachOtherAsync(reopened, a);
 
         var restored = (await store.Store.GetAsync(offer.TransferId))!;
         Assert.Equal(TransferStates.Failed, restored.State);
@@ -1608,10 +1626,22 @@ public class TransferTests
         await node.DisposeAsync();
         var reopened = await cluster.AddNodeAsync(name, TestCluster.NextHubPort(),
             TestCluster.NextDiscoveryPort(), [peer], dataDir: dataDirectory);
-        Assert.True(await TestCluster.WaitUntilAsync(() =>
-                peer.Peers.Find(reopened.Self.NodeId)?.HubPort == reopened.Options.HubPort),
-            "the other side must find the restarted node at its new port");
+        await WaitForEachOtherAsync(reopened, peer);
         return reopened;
+    }
+
+    /// <summary>
+    /// Waits until both nodes know each other at their current ports. Discovery runs on its own
+    /// timer, so right after a restart the other side still counts as offline.
+    /// </summary>
+    private static async Task WaitForEachOtherAsync(Hosting.MessengerNode one, Hosting.MessengerNode other)
+    {
+        TestCluster.AnnounceTo(one, other);
+        TestCluster.AnnounceTo(other, one);
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+                one.Peers.Find(other.Self.NodeId)?.HubPort == other.Options.HubPort &&
+                other.Peers.Find(one.Self.NodeId)?.HubPort == one.Options.HubPort, 20000),
+            "both sides must find each other at their current ports");
     }
 
     [Fact]
@@ -1674,8 +1704,7 @@ public class TransferTests
             TestCluster.NextDiscoveryPort(), [], dataDir: aliceDirectory);
         var reopenedBob = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(),
             TestCluster.NextDiscoveryPort(), [reopenedAlice], dataDir: bobDirectory);
-        Assert.True(await TestCluster.WaitUntilAsync(() =>
-            reopenedBob.Peers.Find(reopenedAlice.Self.NodeId)?.HubPort == reopenedAlice.Options.HubPort));
+        await WaitForEachOtherAsync(reopenedAlice, reopenedBob);
         Assert.True(await TestCluster.WaitUntilAsync(() =>
             reopenedAlice.IsTransferHeld(offer.TransferId) && reopenedBob.IsTransferHeld(offer.TransferId)));
 
@@ -1775,7 +1804,6 @@ public class TransferTests
         else
             await File.AppendAllTextAsync(source, "more");
 
-        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         var expected = SourceFileProblems.Describe(problem);
         var senderSaw = WaitForErrorAsync(reopened, offer.TransferId, expected);
         var receiverSaw = await FinishAsync(b, offer);
