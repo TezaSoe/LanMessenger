@@ -11,6 +11,7 @@ using LanMessenger.Core;
 using LanMessenger.Core.Diagnostics;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Instance;
+using LanMessenger.Core.Startup;
 using LanMessenger.Core.Storage;
 
 namespace LanMessenger.App;
@@ -23,6 +24,7 @@ public partial class App : Application
     private FileLoggerProvider? _activationLog;
     private ILogger? _activationLogger;
     private IDisposable? _activationSubscription;
+    private IStartupRegistrar? _startupRegistrar;
     private bool _trayAvailable;
     private TrayIcon? _tray;
     private MessagePopupWindow? _popup;
@@ -70,6 +72,9 @@ public partial class App : Application
             hubPort = settings.HubPort;
 
             ApplyTheme(settings.Theme);
+            _startupRegistrar = StartupRegistrars.CreateDefault();
+            RefreshStartupEntry(_startupRegistrar);
+            var background = desktop.Args?.Contains("--background", StringComparer.Ordinal) == true;
             var options = new MessengerOptions
             {
                 UserName = string.IsNullOrWhiteSpace(settings.UserName) ? Environment.UserName : settings.UserName,
@@ -86,18 +91,18 @@ public partial class App : Application
             };
             options.UnicastTargets.AddRange(settings.ManualPeers);
 
-            var guard = await InstanceGuard.AcquireAsync(dataDirectory, AppVersion(), AskRunningInstanceAsync,
-                settings.HubPort);
+            var guard = await InstanceGuard.AcquireAsync(dataDirectory, AppVersion(),
+                background ? QuietAlreadyRunningAsync : AskRunningInstanceAsync, settings.HubPort);
             if (!guard.ShouldStart)
             {
-                if (!string.IsNullOrEmpty(guard.Message))
+                if (!background && !string.IsNullOrEmpty(guard.Message))
                     ShowStartupError(desktop, new InvalidOperationException(guard.Message), settings.HubPort);
                 desktop.Shutdown();
                 return;
             }
 
             _instanceLock = guard.Lock;
-            window = new MainWindow();
+            window = new MainWindow(_startupRegistrar);
             _instanceServer = new InstanceServer(dataDirectory,
                 command => HandleInstanceCommand(command, window, desktop));
             _instanceServer.Start();
@@ -105,7 +110,17 @@ public partial class App : Application
             var node = await MessengerNode.CreateAsync(options, store);
             _node = node;
 
-            var viewModel = new MainViewModel(node, settings, logger: _activationLogger);
+            var nicknames = new JsonNicknameStore(dataDirectory);
+            try
+            {
+                await nicknames.LoadAsync();
+            }
+            catch (Exception)
+            {
+                // Nicknames are cosmetic; a bad file must not stop the app from starting.
+            }
+
+            var viewModel = new MainViewModel(node, settings, logger: _activationLogger, nicknames: nicknames);
             viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
             viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
 
@@ -120,7 +135,20 @@ public partial class App : Application
             AttachActivationHandling(window);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            window.Show();
+            if (background && _trayAvailable)
+            {
+                // Started at login into the tray: keep the window unshown until the user asks for it.
+            }
+            else if (background)
+            {
+                // No tray on this desktop, so start minimized instead of popping over the desktop.
+                window.WindowState = WindowState.Minimized;
+                window.Show();
+            }
+            else
+            {
+                window.Show();
+            }
 
             // Fire-and-forget: a slow or offline GitHub must never hold up the window.
             _ = CheckForUpdatesAtStartupAsync(store, settings, viewModel);
@@ -285,6 +313,26 @@ public partial class App : Application
         catch (Exception)
         {
             // An update check is a courtesy; it must never break startup.
+        }
+    }
+
+    /// <summary>Starts the app at login while another copy runs: leave quietly, never show a dialog.</summary>
+    private static Task<InstanceAction> QuietAlreadyRunningAsync(RunningInstance instance) =>
+        Task.FromResult(InstanceAction.Cancel);
+
+    /// <summary>
+    /// Updates an existing login entry that names an older installation. A missing entry stays
+    /// missing, because the user may have turned it off in the OS.
+    /// </summary>
+    private static void RefreshStartupEntry(IStartupRegistrar registrar)
+    {
+        try
+        {
+            StartupEntrySync.RefreshStaleEntry(registrar);
+        }
+        catch (Exception)
+        {
+            // Start at login is a convenience; it must never stop the app from starting.
         }
     }
 

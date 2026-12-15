@@ -14,3 +14,15 @@
   can be the only visible window.
 - A bind failure for the message port is reported through `StartupError.Describe`, which names the port
   and points at Settings -> Message port.
+
+## Ports and saved settings (src/LanMessenger.Core)
+- Default ports live once in `DefaultPorts`: discovery UDP 24700, hub TCP 24701, plus the v1.0.0 numbers
+  `LegacyDiscovery` 2425 and `LegacyHub` 2426 for migration. `AppSettings` and `MessengerOptions` use
+  these constants, never literals.
+- `AppSettings.SettingsVersion` (const `AppSettings.CurrentVersion` = 2) records the file format. Its
+  initializer stays 0 on purpose: a JSON file without the field deserializes as 0, which marks a v1.0.0
+  file that still needs the port migration. Never initialize it to the current version.
+- `JsonSettingsStore.LoadAsync` migrates a file below the current version (old default ports move to the
+  new ones independently; a `ManualPeers` entry naming 2425 moves too; anything else is kept), then
+  stamps the current version. `SaveAsync` always writes the current version. Both paths return version 2,
+  including a missing or corrupt file.

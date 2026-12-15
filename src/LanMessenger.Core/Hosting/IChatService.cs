@@ -18,7 +18,12 @@ public interface IChatService
     event EventHandler<FileOfferDto>? FileOfferReceived;
     event EventHandler<TransferProgress>? TransferProgressChanged;
 
-    Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default);
+    /// <summary>
+    /// Sends text to each peer. <paramref name="sentUtc"/> is the moment the user pressed Send, so the
+    /// message keeps its place against the files of the same send; null means now.
+    /// </summary>
+    Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
+        CancellationToken ct = default, DateTimeOffset? sentUtc = null);
     Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default);
 
     /// <summary>Older page for scroll-up paging; the fake in tests may fall back to the whole history.</summary>
@@ -48,7 +53,12 @@ public interface IChatService
     Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default);
     Task RefreshPeersAsync(CancellationToken ct = default);
     Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default);
-    Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default);
+    /// <summary>
+    /// Offers files to each peer. <paramref name="createdUtc"/> is the send time the sender already
+    /// used for its text, so both sides order the card the same way; null means now.
+    /// </summary>
+    Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds, IEnumerable<string> paths,
+        CancellationToken ct = default, DateTimeOffset? createdUtc = null);
     Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default);
     Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default);
     Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default);

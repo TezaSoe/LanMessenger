@@ -3,17 +3,20 @@ using CommunityToolkit.Mvvm.Input;
 using LanMessenger.Core;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Models;
+using LanMessenger.Core.Storage;
 
 namespace LanMessenger.App.ViewModels;
 
 public partial class MessageViewModel : ObservableObject
 {
     private readonly IChatService _chat;
+    private readonly INicknameStore? _nicknames;
 
-    public MessageViewModel(ChatMessage message, IChatService chat)
+    public MessageViewModel(ChatMessage message, IChatService chat, INicknameStore? nicknames = null)
     {
         Model = message;
         _chat = chat;
+        _nicknames = nicknames;
         _state = message.State;
     }
 
@@ -23,7 +26,10 @@ public partial class MessageViewModel : ObservableObject
     public string Text => Model.Text;
     public bool IsIncoming => Model.IsIncoming;
     public bool IsOutgoing => !Model.IsIncoming;
-    public string Sender => IsIncoming ? Model.PeerName : "You";
+    public string Sender => IsIncoming ? _nicknames?.GetNickname(PeerNodeId) ?? Model.PeerName : "You";
+
+    /// <summary>Re-reads the local nickname after it was set or cleared.</summary>
+    public void RefreshSender() => OnPropertyChanged(nameof(Sender));
     public string Time => Model.TimestampUtc.ToLocalTime().ToString("HH:mm");
     public DateTime LocalDate => Model.TimestampUtc.ToLocalTime().Date;
 

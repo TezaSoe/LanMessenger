@@ -4,8 +4,8 @@ public sealed class MessengerOptions
 {
     public string UserName { get; set; } = Environment.UserName;
     public string GroupName { get; set; } = "LanMessenger";
-    public int HubPort { get; set; } = 2426;
-    public int DiscoveryPort { get; set; } = 2425;
+    public int HubPort { get; set; } = DefaultPorts.Hub;
+    public int DiscoveryPort { get; set; } = DefaultPorts.Discovery;
     public string DataDirectory { get; set; } = DefaultDataDirectory();
     public string DownloadDirectory { get; set; } = DefaultDownloadDirectory();
     public string? LanKey { get; set; }

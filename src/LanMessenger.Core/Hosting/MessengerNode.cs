@@ -189,8 +189,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     }
 
     public async Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-        CancellationToken ct = default) =>
-        await Messaging.SendTextAsync(peerNodeIds, text, ct).ConfigureAwait(false);
+        CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+        await Messaging.SendTextAsync(peerNodeIds, text, ct, sentUtc).ConfigureAwait(false);
 
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Messaging.GetConversationAsync(peerNodeId, ct);
@@ -236,7 +236,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Messaging.MarkIncomingReadAsync(peerNodeId, ct);
 
     public async Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-        IEnumerable<string> paths, CancellationToken ct = default)
+        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null)
     {
         var pathList = paths.ToList();
         var offers = new List<FileOfferDto>();
@@ -244,7 +244,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         {
             if (Peers.Find(peerId) is not { } peer)
                 continue;
-            if (await Transfers.SendFilesAsync(peer, pathList, ct).ConfigureAwait(false) is { } offer)
+            if (await Transfers.SendFilesAsync(peer, pathList, ct, createdUtc).ConfigureAwait(false) is { } offer)
                 offers.Add(offer);
         }
         return offers;

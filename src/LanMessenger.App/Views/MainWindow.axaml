@@ -29,19 +29,29 @@
 
     <Border DockPanel.Dock="Top" Padding="14,10"
             Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-      <Grid ColumnDefinitions="Auto,*,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-          <TextBlock Text="LAN Messenger" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
-          <TextBlock Text="{Binding StatusText}" Opacity="0.7" FontSize="12" VerticalAlignment="Center"/>
-          <TextBlock Text="{Binding UpdateNotice}" IsVisible="{Binding HasUpdateNotice}"
-                     FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"
-                     ToolTip.Tip="See Help > About LAN Messenger for the release page"/>
-        </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
-          <Button Content="Attach files…" Click="OnAttachFilesClick"/>
-          <Button Content="Attach folder…" Click="OnAttachFolderClick"/>
-          <Button Content="Retry queue" Command="{Binding RetryPendingCommand}"/>
-          <Button Content="Settings" Click="OnSettingsClick"/>
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <TextBlock Grid.Column="0" Text="LAN Messenger" FontWeight="Bold" FontSize="14"
+                   VerticalAlignment="Center" ToolTip.Tip="LAN Messenger"/>
+        <DockPanel Grid.Column="1" ClipToBounds="True" LastChildFill="True">
+          <TextBlock DockPanel.Dock="Right" x:Name="UpdateNoticeText" Text="{Binding UpdateNotice}"
+                     IsVisible="{Binding HasUpdateNotice}"
+                     Margin="12,0,0,0" FontSize="12" FontWeight="SemiBold"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                     ToolTip.Tip="{Binding UpdateNotice}"/>
+          <TextBlock x:Name="StatusTextBlock" Text="{Binding StatusText}"
+                     Opacity="0.7" FontSize="12" VerticalAlignment="Center"
+                     TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                     ToolTip.Tip="{Binding StatusText}"/>
+        </DockPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="AttachFilesButton" Content="Files…" Classes="compact" FontSize="12"
+                  ToolTip.Tip="Attach files" Click="OnAttachFilesClick"/>
+          <Button x:Name="AttachFolderButton" Content="Folder…" Classes="compact" FontSize="12"
+                  ToolTip.Tip="Attach a folder" Click="OnAttachFolderClick"/>
+          <Button x:Name="RetryButton" Content="Retry" Classes="compact" FontSize="12"
+                  ToolTip.Tip="Retry queued messages" Command="{Binding RetryPendingCommand}"/>
+          <Button x:Name="SettingsButton" Content="Settings" Classes="compact" FontSize="12"
+                  ToolTip.Tip="Open settings" Click="OnSettingsClick"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -76,6 +86,13 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:PeerViewModel">
                 <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                  <Grid.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="Set nickname…" Click="SetNickname_Click" CommandParameter="{Binding}"/>
+                      <MenuItem Header="Clear nickname" Click="ClearNickname_Click"
+                                CommandParameter="{Binding}" IsEnabled="{Binding HasNickname}"/>
+                    </ContextMenu>
+                  </Grid.ContextMenu>
                   <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
                             ToolTip.Tip="Include this peer when sending"/>
                   <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
@@ -220,8 +237,15 @@
                                 Command="{Binding AcceptCommand}" Classes="primary" Padding="10,0"/>
                         <Button Content="Reject" IsVisible="{Binding IsOfferPending}"
                                 Command="{Binding RejectCommand}" Padding="10,0"/>
-                        <Button Content="Cancel" IsVisible="{Binding CanCancel}"
-                                Command="{Binding CancelCommand}" Padding="10,0"/>
+                        <Button x:Name="TransferCancelButton" Content="Cancel" IsVisible="{Binding CanCancel}"
+                                Command="{Binding CancelCommand}" Padding="10,0"
+                                ToolTip.Tip="Stop receiving this file"/>
+                        <Button x:Name="TransferResumeButton" Content="Resume" IsVisible="{Binding CanResume}"
+                                Command="{Binding ResumeCommand}" Padding="10,0"
+                                ToolTip.Tip="Continue this download"/>
+                        <Button x:Name="TransferCancelOutgoingButton" Content="Cancel" IsVisible="{Binding CanCancelOutgoing}"
+                                Command="{Binding CancelOutgoingCommand}" Padding="10,0"
+                                ToolTip.Tip="Withdraw this offer"/>
                       </StackPanel>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="6" Height="30"

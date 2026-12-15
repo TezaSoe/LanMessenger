@@ -4,8 +4,8 @@
 
 | Port | Protocol | Purpose | Configurable |
 | --- | --- | --- | --- |
-| 2425 | UDP (broadcast + unicast reply) | discovery: announce, reply, heartbeat, BYE | Settings → discovery port |
-| 2426 | TCP (HTTP + WebSocket) | SignalR hub: messages, receipts, offers, progress | Settings → message port |
+| 24700 | UDP (broadcast + unicast reply) | discovery: announce, reply, heartbeat, BYE | Settings → discovery port |
+| 24701 | TCP (HTTP + WebSocket) | SignalR hub: messages, receipts, offers, progress | Settings → message port |
 | ephemeral | TCP | the sender's file stream endpoint, one per outgoing transfer session | no (chosen by the OS) |
 
 Incoming file downloads are authenticated with the LAN key (when one is set) and a per-request
@@ -15,13 +15,19 @@ internet request is the optional GitHub update check in Help → About).
 
 ## Discovery
 
-Nodes announce themselves with a UDP packet on port 2425 containing node id, display name, host name,
+Nodes announce themselves with a UDP packet on port 24700 containing node id, display name, host name,
 OS, app version, group name, hub port and their IPv4 addresses. Replies are unicast back to the
 sender. Link-local (169.254.x.x) and tunnel addresses are excluded and an address inside one of this
 machine's own subnets is preferred, so a machine with a VPN can still be reached.
 
 When broadcast is blocked (guest Wi-Fi, some corporate networks) add peers under **Settings → Manual
-peers**; they are probed directly at their hub port.
+peers**. Each entry is an address, optionally followed by that peer's discovery (UDP) port
+(`192.168.1.18:24700`); the port is not the hub port, and it can normally be left out — the entry is
+then probed on this machine's own discovery port. Peers reached this way are still contacted at the
+hub port they announce.
+
+A manual peer entry that names the old default `2425` is migrated with the rest of the settings;
+a `2426` in an entry is not a discovery port and is left unchanged.
 
 ## The LAN key
 
@@ -57,4 +63,4 @@ peer names, addresses and errors — not message contents or keys.
 | --- | --- |
 | Windows | `LanMessenger.exe` on private networks (the first launch prompt) |
 | macOS | Local Network permission (System Settings → Privacy & Security → Local Network); inbound connections for the app |
-| Linux | `2425/udp` and `2426/tcp` in the firewall, e.g. `ufw allow 2425/udp && ufw allow 2426/tcp` |
+| Linux | `24700/udp` and `24701/tcp` in the firewall, e.g. `ufw allow 24700/udp && ufw allow 24701/tcp` |

@@ -11,6 +11,7 @@ namespace LanMessenger.App.Views;
 
 public partial class MainWindow : Window
 {
+    private readonly LanMessenger.Core.Startup.IStartupRegistrar? _startup;
     private MainViewModel? _viewModel;
     private ScrollViewer? _scroll;
     private bool _openConversationAtTheEnd;
@@ -18,7 +19,13 @@ public partial class MainWindow : Window
     private bool _loadingOlder;
 
     public MainWindow()
+        : this(null)
     {
+    }
+
+    public MainWindow(LanMessenger.Core.Startup.IStartupRegistrar? startup = null)
+    {
+        _startup = startup;
         InitializeComponent();
         Activated += (_, _) => _viewModel?.SetWindowActive(true);
         Deactivated += (_, _) => _viewModel?.SetWindowActive(false);
@@ -243,6 +250,25 @@ public partial class MainWindow : Window
     private void OnNewMessagesClick(object? sender, RoutedEventArgs e) => ScrollToEnd();
 
     /// <summary>Dialogs take the focus away from the conversation, so nothing new counts as read.</summary>
+    private async void SetNickname_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { CommandParameter: PeerViewModel peer } || _viewModel is null)
+            return;
+        await WithDialogAsync(async () =>
+        {
+            var nickname = await NicknameWindow.AskAsync(this, peer.Nickname);
+            if (nickname is not null)
+                await _viewModel.SetNicknameAsync(peer.NodeId, nickname);
+        });
+    }
+
+    private async void ClearNickname_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { CommandParameter: PeerViewModel peer } || _viewModel is null)
+            return;
+        await _viewModel.SetNicknameAsync(peer.NodeId, null);
+    }
+
     private async Task WithDialogAsync(Func<Task> show)
     {
         _viewModel?.SetWindowActive(false);
@@ -262,7 +288,7 @@ public partial class MainWindow : Window
             return;
         _ = WithDialogAsync(async () =>
         {
-            var window = new SettingsWindow(_viewModel.Chat, _viewModel.Settings);
+            var window = new SettingsWindow(_viewModel.Chat, _viewModel.Settings, _startup);
             await window.ShowDialog(this);
         });
     }

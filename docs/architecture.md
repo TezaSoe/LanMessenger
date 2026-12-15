@@ -8,8 +8,8 @@ permission to use the local network.
 
 ```mermaid
 flowchart LR
-  A[LAN Messenger<br/>node A] -- UDP 2425 announce/reply --> B[LAN Messenger<br/>node B]
-  A -- HTTP/WebSocket 2426 SignalR hub --> B
+  A[LAN Messenger<br/>node A] -- UDP 24700 announce/reply --> B[LAN Messenger<br/>node B]
+  A -- HTTP/WebSocket 24701 SignalR hub --> B
   B -- HTTP GET /transfers/... --> A
   A --- DB[(SQLite:<br/>messages, transfers, outbox)]
   B --- DB2[(SQLite)]
@@ -53,7 +53,7 @@ flowchart LR
 
 | Failure | Behaviour |
 | --- | --- |
-| Peer disappears mid-conversation | Peer expires after 35 s of silence; messages queue in the outbox and retry. |
+| Peer disappears mid-conversation | Peer expires after 15 s of silence; messages queue in the outbox and retry. |
 | Hub unreachable (firewall, macOS Local Network) | Connect fails after 5 s; the message shows the failure and offers Retry; a "No route to host" case shows the macOS permission hint. |
 | Sender stalls during download | Transfer fails after 30 s of no data, never hangs. |
 | Port already bound | Startup error names the port and points at Settings → message port. |

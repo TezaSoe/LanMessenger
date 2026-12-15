@@ -48,7 +48,12 @@ public sealed class FileTransferService : IAsyncDisposable
     private readonly Func<Exception, string?> _localNetworkHint;
     private readonly ConcurrentDictionary<Guid, OutgoingTransfer> _outgoing = new();
     private readonly ConcurrentDictionary<Guid, IncomingTransfer> _incoming = new();
+    /// <summary>Final states already reported for a transfer; later events must not overwrite them.</summary>
+    private readonly ConcurrentDictionary<Guid, string> _finalStates = new();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _lastStatusSent = new();
+    private readonly SemaphoreSlim _persistGate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, long> _persistSeq = new();
+    private long _persistCounter;
     private readonly CancellationTokenSource _cts = new();
     private readonly ITransferStore? _store;
     private readonly ILogger? _log;
@@ -130,7 +135,8 @@ public sealed class FileTransferService : IAsyncDisposable
         Report(transfer.Offer, transfer.Offer.Title, 0, response.Accepted ? "accepted" : "declined");
     }
 
-    public async Task<FileOfferDto?> SendFilesAsync(PeerInfo peer, IReadOnlyList<string> paths, CancellationToken ct = default)
+    public async Task<FileOfferDto?> SendFilesAsync(PeerInfo peer, IReadOnlyList<string> paths,
+        CancellationToken ct = default, DateTimeOffset? createdUtc = null)
     {
         var files = new List<ServedFile>();
         var entries = new List<FileEntryDto>();
@@ -174,7 +180,8 @@ public sealed class FileTransferService : IAsyncDisposable
             Title = string.IsNullOrWhiteSpace(title) ? "Transfer" : title,
             Files = entries,
             TotalBytes = files.Sum(f => f.Size),
-            ExpiresUtc = _options.TimeProvider.GetUtcNow() + _options.OfferLifetime
+            ExpiresUtc = _options.TimeProvider.GetUtcNow() + _options.OfferLifetime,
+            CreatedUtc = TruncateToMilliseconds(createdUtc ?? _options.TimeProvider.GetUtcNow())
         };
 
         _outgoing[transferId] = new OutgoingTransfer
@@ -228,14 +235,24 @@ public sealed class FileTransferService : IAsyncDisposable
         _incoming[transferId] = incoming;
 
         // The hub connect and the answer both leave the UI thread: a slow connect must not
-        // freeze the window, and a sender that never answers fails the transfer.
+        // freeze the window, and a sender that never answers fails the transfer. The cancel token
+        // is linked in so "Cancel" during the connect is prompt and still reaches the sender.
         incoming.Task = Task.Run(async () =>
         {
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(
+                ct, incoming.Cancellation.Token);
+            var connectToken = connectCts.Token;
             try
             {
-                var connection = await _connections.GetAsync(peer, ct).ConfigureAwait(false);
-                await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], ct).ConfigureAwait(false);
+                var connection = await _connections.GetAsync(peer, connectToken).ConfigureAwait(false);
+                await connection.InvokeAsync("RespondToOffer", [transferId, _identity.NodeId, true], connectToken).ConfigureAwait(false);
                 await DownloadAsync(incoming).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (incoming.Cancellation.IsCancellationRequested)
+            {
+                // Cancelled while connecting: report it as a cancel, not as a dead sender, so the
+                // sender's card reads "Cancelled by the receiver" instead of staying "Offered".
+                Report(incoming.Offer, incoming.Offer.Title, 0, "cancelled");
             }
             catch (Exception)
             {
@@ -259,6 +276,12 @@ public sealed class FileTransferService : IAsyncDisposable
                     .ConfigureAwait(false);
             }
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The sender may already be gone (or never reachable). The decline still stands here:
+            // the offer is dropped and saved as declined, and a late sender cancel can restate it.
+            _log?.LogInformation("Decline of {TransferId} not delivered: {Message}", transferId, ex.Message);
+        }
         finally
         {
             // Persist the decline against the receiver's own timeline; the answer above already told
@@ -268,10 +291,31 @@ public sealed class FileTransferService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Receiver-side cancel. Before accepting (no download running) it behaves like Reject: the
+    /// sender is told and the decline is saved here. While connecting or downloading it stops the
+    /// download; the download task then reports the final "cancelled" state on both sides.
+    /// </summary>
+    public async Task CancelAsync(Guid transferId, CancellationToken ct = default)
+    {
+        if (!_incoming.TryGetValue(transferId, out var incoming))
+            return;
+
+        if (incoming.Task is null || incoming.Task.IsCompleted)
+        {
+            // Not accepted yet (or already finished): cancelling an unanswered offer is a decline.
+            await RejectAsync(transferId, ct).ConfigureAwait(false);
+            return;
+        }
+        incoming.Cancellation.Cancel();
+    }
+
     public void Cancel(Guid transferId)
     {
-        if (_incoming.TryGetValue(transferId, out var incoming) && !incoming.Cancellation.IsCancellationRequested)
-            incoming.Cancellation.Cancel();
+        // Fire-and-forget: before accepting, cancelling behaves like Reject (the sender is told and
+        // the decline is saved); while downloading it only trips the cancellation token, and the
+        // download task reports the final "cancelled" state on both sides.
+        _ = CancelAsync(transferId);
     }
 
     /// <summary>
@@ -324,6 +368,11 @@ public sealed class FileTransferService : IAsyncDisposable
             _incoming[transferId] = replacement;
             incoming = replacement;
         }
+
+        // The user explicitly resumed a self-cancelled or failed download, so the earlier final
+        // state stops blocking reports: the download must be able to move the card back to
+        // "downloading" and on to its new final state.
+        _finalStates.TryRemove(transferId, out _);
 
         incoming.Task = DownloadAsync(incoming);
         await Task.CompletedTask.ConfigureAwait(false);
@@ -582,6 +631,8 @@ public sealed class FileTransferService : IAsyncDisposable
             var append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
                 throw new IOException("Server rejected resume; delete the .part file to restart.");
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                throw new IOException("This offer is no longer available.");
             response.EnsureSuccessStatusCode();
 
             var mode = append ? FileMode.Append : FileMode.Create;
@@ -651,6 +702,27 @@ public sealed class FileTransferService : IAsyncDisposable
     private void Report(FileOfferDto offer, string fileName, long transferred, string state,
         string? error = null, string? localPath = null, bool notify = true)
     {
+        // Cancels are final. Once a transfer reached "cancelled" (receiver) or "cancelledBySender",
+        // no later "cancelled", "failed", "accepted" or progress update may overwrite it — e.g. a
+        // download task reporting plain "cancelled" after the receiver explicitly cancelled, or a
+        // stale status event arriving after the sender cancelled.
+        if (_finalStates.TryGetValue(offer.TransferId, out var finalState) && finalState != state)
+        {
+            // Exceptions where the sender's cancel wins over something that raced it: the receiver
+            // cancelling their own download and the receiver declining the offer. Nothing may be
+            // resumed or accepted after it, and both sides keep the same label.
+            var senderWins = (state == "cancelledBySender" && finalState is "cancelled" or "declined")
+                || (state == "cancelled" && finalState is "declined" or "cancelledByReceiver");
+            if (!senderWins)
+            {
+                _log?.LogInformation("Transfer {TransferId}: ignoring late '{State}' report; already '{Final}'.",
+                    offer.TransferId, state, finalState);
+                return;
+            }
+        }
+        if (state is "cancelled" or "cancelledBySender")
+            _finalStates[offer.TransferId] = state;
+
         var isIncoming = _incoming.ContainsKey(offer.TransferId);
         _outgoing.TryGetValue(offer.TransferId, out var outgoing);
         ProgressChanged?.Invoke(this, new TransferProgress
@@ -664,7 +736,8 @@ public sealed class FileTransferService : IAsyncDisposable
             TotalBytes = offer.TotalBytes,
             State = state,
             Error = error,
-            LocalPath = localPath
+            LocalPath = localPath,
+            CreatedUtc = offer.CreatedUtc
         });
 
         if (_store is not null)
@@ -676,6 +749,10 @@ public sealed class FileTransferService : IAsyncDisposable
         if (notify)
             NotifySender(offer, fileName, transferred, state, error);
     }
+
+    private static DateTimeOffset TruncateToMilliseconds(DateTimeOffset value) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(value.ToUnixTimeMilliseconds());
+
     /// <summary>Keeps the transfer row in SQLite in step with the live progress, for the timeline after a restart.</summary>
     private void PersistSnapshot(FileOfferDto offer, bool isIncoming, long transferred, string state,
         string? error, string? localPath)
@@ -708,20 +785,34 @@ public sealed class FileTransferService : IAsyncDisposable
             BytesTransferred = transferred,
             TotalBytes = offer.TotalBytes,
             IsIncoming = isIncoming,
-            TimestampUnixMs = _options.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds()
+            TimestampUnixMs = (offer.CreatedUtc ?? _options.TimeProvider.GetUtcNow()).ToUnixTimeMilliseconds()
         };
-        _ = SaveSnapshotAsync(entry);
+        var seq = Interlocked.Increment(ref _persistCounter);
+        _ = SaveSnapshotAsync(entry, seq);
     }
 
-    private async Task SaveSnapshotAsync(TransferRecord entry)
+    /// <summary>
+    /// Saves run one at a time and an older snapshot never overwrites a newer one: the offer is
+    /// persisted when it arrives, so parallel fire-and-forget writes used to be able to leave the
+    /// row at "offered" after a cancel had already been reported.
+    /// </summary>
+    private async Task SaveSnapshotAsync(TransferRecord entry, long seq)
     {
+        await _persistGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
+            if (_persistSeq.TryGetValue(entry.Id, out var written) && written > seq)
+                return;
+            _persistSeq[entry.Id] = seq;
             await _store!.SaveAsync(entry, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to persist transfer {TransferId}", entry.Id);
+        }
+        finally
+        {
+            _persistGate.Release();
         }
     }
 
@@ -787,6 +878,45 @@ public sealed class FileTransferService : IAsyncDisposable
             // A cancel is final: drop the live offer too, so a late Decline/Accept finds nothing and
             // can never overwrite the card with "declined".
             _incoming.TryRemove(args.TransferId, out _);
+            return;
+        }
+
+        // No live offer: the receiver already declined it, and the sender's cancel won the race.
+        // Rewrite the saved row and the card so both read "Cancelled by the sender" as well.
+        _ = ApplyLateSenderCancelAsync(args.TransferId, args.FromNodeId);
+    }
+
+    private async Task ApplyLateSenderCancelAsync(Guid transferId, string fromNodeId)
+    {
+        if (_store is null || _disposed)
+            return;
+        try
+        {
+            var rows = await _store.GetForPeerAsync(fromNodeId, ct: CancellationToken.None).ConfigureAwait(false);
+            var row = rows.FirstOrDefault(r =>
+                r.Id == transferId && r.IsIncoming && r.State is "offered" or "declined");
+            if (row is null)
+                return;
+            row.State = "cancelledBySender";
+            row.Error = "Cancelled by the sender";
+            await SaveSnapshotAsync(row, Interlocked.Increment(ref _persistCounter)).ConfigureAwait(false);
+            ProgressChanged?.Invoke(this, new TransferProgress
+            {
+                TransferId = transferId,
+                PeerName = row.PeerName,
+                PeerNodeId = fromNodeId,
+                IsIncoming = true,
+                FileName = row.Title,
+                BytesTransferred = row.BytesTransferred,
+                TotalBytes = row.TotalBytes,
+                State = "cancelledBySender",
+                Error = "Cancelled by the sender",
+                CreatedUtc = DateTimeOffset.FromUnixTimeMilliseconds(row.TimestampUnixMs)
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to mark transfer {TransferId} as cancelled by the sender", transferId);
         }
     }
 
@@ -794,6 +924,31 @@ public sealed class FileTransferService : IAsyncDisposable
     {
         if (!_outgoing.TryGetValue(status.TransferId, out var transfer) || transfer.PeerNodeId != status.FromNodeId)
             return;
+
+        // The receiver's cancel arrives as "cancelled"; on the sender's card it reads
+        // "Cancelled by the receiver". Like every final state it is saved, so a reload shows
+        // the same label, and a final already reported (e.g. the sender cancelled first) wins.
+        var state = status.State == "cancelled" ? "cancelledByReceiver" : status.State;
+        var error = state == "cancelledByReceiver" && status.Error is null
+            ? "Cancelled by the receiver"
+            : status.Error;
+        if (_finalStates.TryGetValue(status.TransferId, out var finalState) && finalState != state)
+        {
+            // A receiver who cancelled their own download can resume it, so "downloading" after
+            // "cancelledByReceiver" is a resume and lifts the final mark. Every other late status
+            // (the receiver's cancel, a decline, a failure, progress) still cannot overwrite it.
+            if (finalState == "cancelledByReceiver" && state == "downloading")
+                _finalStates.TryRemove(status.TransferId, out _);
+            else
+            {
+                _log?.LogInformation("Transfer {TransferId}: ignoring late '{State}' status; already '{Final}'.",
+                    status.TransferId, state, finalState);
+                return;
+            }
+        }
+        var isFinal = state is "cancelledByReceiver" or "declined" or "completed" or "failed" or "skipped";
+        if (isFinal)
+            _finalStates[status.TransferId] = state;
 
         var peerName = _peers.Find(status.FromNodeId)?.UserName ?? "Peer";
         ProgressChanged?.Invoke(this, new TransferProgress
@@ -805,9 +960,13 @@ public sealed class FileTransferService : IAsyncDisposable
             FileName = status.FileName,
             BytesTransferred = status.State == "completed" ? transfer.Offer.TotalBytes : status.BytesTransferred,
             TotalBytes = transfer.Offer.TotalBytes,
-            State = status.State,
-            Error = status.Error
+            State = state,
+            Error = error,
+            CreatedUtc = transfer.Offer.CreatedUtc
         });
+
+        if (isFinal)
+            PersistSnapshot(transfer.Offer, isIncoming: false, status.BytesTransferred, state, error, localPath: null);
     }
 
     public async Task ServeFileAsync(HttpContext context, Guid transferId, string fileId)

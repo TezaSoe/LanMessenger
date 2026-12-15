@@ -270,6 +270,172 @@ public sealed class StorageTests : IDisposable
         Assert.Equal([9, 10, 11], range.Select(m => int.Parse(m.Text.Split(' ')[^1])).ToArray());
     }
 
+    private const string LegacyV1SettingsJson = """
+        {
+          "UserName": "Ada",
+          "GroupName": "Lab",
+          "HubPort": 2426,
+          "DiscoveryPort": 2425,
+          "Theme": "Dark",
+          "EnableBroadcast": false,
+          "DownloadDirectory": "/tmp/downloads",
+          "LanKey": "s3cret",
+          "ManualPeers": [ "10.0.0.9", "10.0.0.9:2425", "10.0.0.9:3000" ],
+          "LastUpdateCheckUtc": "2026-12-01T10:00:00+00:00"
+        }
+        """;
+
+    private JsonSettingsStore Store() => new(_directory);
+
+    private void WriteSettings(string json) =>
+        File.WriteAllText(Path.Combine(_directory, "settings.json"), json);
+
+    [Fact]
+    public void Default_ports_are_the_moved_ones()
+    {
+        var settings = new AppSettings();
+        var options = new MessengerOptions();
+
+        Assert.Equal(24700, DefaultPorts.Discovery);
+        Assert.Equal(24701, DefaultPorts.Hub);
+        Assert.Equal(24700, settings.DiscoveryPort);
+        Assert.Equal(24701, settings.HubPort);
+        Assert.Equal(24700, options.DiscoveryPort);
+        Assert.Equal(24701, options.HubPort);
+    }
+
+    [Fact]
+    public async Task A_v1_settings_file_is_migrated_and_keeps_its_other_values()
+    {
+        WriteSettings(LegacyV1SettingsJson);
+
+        var loaded = await Store().LoadAsync();
+
+        Assert.Equal(24701, loaded.HubPort);
+        Assert.Equal(24700, loaded.DiscoveryPort);
+        Assert.Equal(AppSettings.CurrentVersion, loaded.SettingsVersion);
+        Assert.Equal("Ada", loaded.UserName);
+        Assert.Equal("Lab", loaded.GroupName);
+        Assert.Equal("Dark", loaded.Theme);
+        Assert.False(loaded.EnableBroadcast);
+        Assert.Equal("/tmp/downloads", loaded.DownloadDirectory);
+        Assert.Equal("s3cret", loaded.LanKey);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-01T10:00:00+00:00"), loaded.LastUpdateCheckUtc);
+    }
+
+    [Fact]
+    public async Task A_v1_file_moves_only_the_port_left_at_the_old_default()
+    {
+        WriteSettings("""{ "HubPort": 2426, "DiscoveryPort": 5000 }""");
+        var default_hub_custom_discovery = await Store().LoadAsync();
+        Assert.Equal(24701, default_hub_custom_discovery.HubPort);
+        Assert.Equal(5000, default_hub_custom_discovery.DiscoveryPort);
+
+        WriteSettings("""{ "HubPort": 3000, "DiscoveryPort": 2425 }""");
+        var custom_hub_default_discovery = await Store().LoadAsync();
+        Assert.Equal(3000, custom_hub_default_discovery.HubPort);
+        Assert.Equal(24700, custom_hub_default_discovery.DiscoveryPort);
+    }
+
+    [Fact]
+    public async Task Manual_peers_with_the_old_default_port_move_to_the_new_one()
+    {
+        WriteSettings("""{ "ManualPeers": [ "10.0.0.9", "10.0.0.9:2425", "10.0.0.9:3000" ] }""");
+
+        var loaded = await Store().LoadAsync();
+
+        Assert.Equal(["10.0.0.9", "10.0.0.9:24700", "10.0.0.9:3000"], loaded.ManualPeers);
+    }
+
+    [Fact]
+    public async Task A_manual_peer_naming_the_old_hub_port_is_left_unchanged()
+    {
+        WriteSettings("""{ "ManualPeers": [ "10.0.0.9:2426" ] }""");
+
+        var loaded = await Store().LoadAsync();
+
+        Assert.Equal(["10.0.0.9:2426"], loaded.ManualPeers);
+    }
+
+    [Fact]
+    public async Task A_v1_file_keeps_both_ports_when_both_were_chosen_on_purpose()
+    {
+        WriteSettings("""{ "HubPort": 3000, "DiscoveryPort": 5000 }""");
+
+        var loaded = await Store().LoadAsync();
+
+        Assert.Equal(3000, loaded.HubPort);
+        Assert.Equal(5000, loaded.DiscoveryPort);
+        Assert.Equal(AppSettings.CurrentVersion, loaded.SettingsVersion);
+    }
+
+    [Fact]
+    public async Task Migrating_a_v1_file_and_setting_the_old_ports_again_survives_save_and_reloads()
+    {
+        WriteSettings(LegacyV1SettingsJson);
+
+        var migrated = await Store().LoadAsync();
+        Assert.Equal(24700, migrated.DiscoveryPort);
+        Assert.Equal(24701, migrated.HubPort);
+        Assert.Equal(AppSettings.CurrentVersion, migrated.SettingsVersion);
+
+        migrated.DiscoveryPort = 2425;
+        migrated.HubPort = 2426;
+        await Store().SaveAsync(migrated);
+
+        var firstReload = await Store().LoadAsync();
+        Assert.Equal(2425, firstReload.DiscoveryPort);
+        Assert.Equal(2426, firstReload.HubPort);
+
+        var secondReload = await Store().LoadAsync();
+        Assert.Equal(2425, secondReload.DiscoveryPort);
+        Assert.Equal(2426, secondReload.HubPort);
+    }
+
+    [Fact]
+    public async Task Ports_chosen_on_purpose_in_a_v2_file_survive_save_and_reload()
+    {
+        WriteSettings("""
+            { "SettingsVersion": 2, "HubPort": 2426, "DiscoveryPort": 2425, "ManualPeers": [ "10.0.0.9:2425" ] }
+            """);
+
+        var loaded = await Store().LoadAsync();
+        Assert.Equal(2426, loaded.HubPort);
+        Assert.Equal(2425, loaded.DiscoveryPort);
+        Assert.Equal(["10.0.0.9:2425"], loaded.ManualPeers);
+
+        await Store().SaveAsync(loaded);
+
+        var reloaded = await Store().LoadAsync();
+        Assert.Equal(2426, reloaded.HubPort);
+        Assert.Equal(2425, reloaded.DiscoveryPort);
+        Assert.Equal(AppSettings.CurrentVersion, reloaded.SettingsVersion);
+    }
+
+    [Fact]
+    public async Task Load_reports_the_current_version_for_a_missing_or_corrupt_file()
+    {
+        var missing = await Store().LoadAsync();
+        Assert.Equal(AppSettings.CurrentVersion, missing.SettingsVersion);
+        Assert.Equal(24701, missing.HubPort);
+        Assert.Equal(24700, missing.DiscoveryPort);
+
+        WriteSettings("{ not json");
+
+        var corrupt = await Store().LoadAsync();
+        Assert.Equal(AppSettings.CurrentVersion, corrupt.SettingsVersion);
+        Assert.Equal(24701, corrupt.HubPort);
+        Assert.Equal(24700, corrupt.DiscoveryPort);
+    }
+
+    [Fact]
+    public void Clone_keeps_the_settings_version()
+    {
+        var settings = new AppSettings { SettingsVersion = 1 };
+
+        Assert.Equal(1, settings.Clone().SettingsVersion);
+    }
+
     private sealed class TestDbContextFactory(DbContextOptions<MessengerDbContext> options)
         : IDbContextFactory<MessengerDbContext>
     {

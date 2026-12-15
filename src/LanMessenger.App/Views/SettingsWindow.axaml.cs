@@ -4,6 +4,7 @@ using Avalonia.Platform.Storage;
 using LanMessenger.App.ViewModels;
 using LanMessenger.Core;
 using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Startup;
 
 namespace LanMessenger.App.Views;
 
@@ -11,10 +12,10 @@ public partial class SettingsWindow : Window
 {
     private readonly SettingsViewModel _viewModel;
 
-    public SettingsWindow(IChatService chat, AppSettings settings)
+    public SettingsWindow(IChatService chat, AppSettings settings, IStartupRegistrar? startup = null)
     {
         InitializeComponent();
-        _viewModel = new SettingsViewModel(chat, settings);
+        _viewModel = new SettingsViewModel(chat, settings, startup);
         DataContext = _viewModel;
     }
 

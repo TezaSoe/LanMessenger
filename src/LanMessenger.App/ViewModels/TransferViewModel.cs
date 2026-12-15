@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LanMessenger.App.Services;
 using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Storage;
 
 namespace LanMessenger.App.ViewModels;
 
@@ -10,12 +11,14 @@ public partial class TransferViewModel : ObservableObject
 {
     private readonly IChatService _chat;
     private readonly IFileLauncher _launcher;
+    private readonly INicknameStore? _nicknames;
 
     public TransferViewModel(IChatService chat, Guid transferId, string title, string peerName, string peerNodeId,
-        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null)
+        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null, INicknameStore? nicknames = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
+        _nicknames = nicknames;
         TransferId = transferId;
         Title = title;
         PeerName = peerName;
@@ -38,7 +41,10 @@ public partial class TransferViewModel : ObservableObject
     public string? RetryPeerNodeId { get; init; }
 
     /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
-    public string Sender => IsIncoming ? PeerName : "You";
+    public string Sender => IsIncoming ? _nicknames?.GetNickname(PeerNodeId) ?? PeerName : "You";
+
+    /// <summary>Re-reads the local nickname after it was set or cleared.</summary>
+    public void RefreshSender() => OnPropertyChanged(nameof(Sender));
 
     public DateTimeOffset Timestamp { get; }
 
@@ -52,6 +58,7 @@ public partial class TransferViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(StateLabel))]
     [NotifyPropertyChangedFor(nameof(IsOfferPending))]
     [NotifyPropertyChangedFor(nameof(CanCancel))]
+    [NotifyPropertyChangedFor(nameof(CanCancelOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanResume))]
     [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
     [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
@@ -112,21 +119,25 @@ public partial class TransferViewModel : ObservableObject
     public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !SavedPathExists;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
     public bool IsOfferPending => IsIncoming && State == "offered";
-    public bool CanCancel => IsIncoming && State is "offered" or "downloading";
-    /// <summary>Outgoing items can be pulled back while offered or in progress.</summary>
-    public bool CanCancelOutgoing => !IsIncoming && State is "offered" or "downloading";
-    public bool CanResume => IsIncoming && State is "cancelled" or "cancelledBySender" or "failed";
+    public bool CanCancel => IsIncoming && State is "connecting" or "downloading" or "accepted";
+    /// <summary>Outgoing items can be pulled back while offered, accepted or in progress.</summary>
+    public bool CanCancelOutgoing => !IsIncoming && State is "offered" or "connecting" or "accepted" or "downloading";
+    /// <summary>A download can resume after it failed or the receiver cancelled it themselves —
+    /// not after the sender pulled the offer back ("Cancelled by the sender") or it was declined.</summary>
+    public bool CanResume => IsIncoming && State is "cancelled" or "failed";
     /// <summary>A failed offer can be sent again to the same peer.</summary>
     public bool CanRetryOutgoing => !IsIncoming && State == "failed" && RetryPath is not null;
     public string StateLabel => State switch
     {
         "offered" => IsIncoming ? "Waiting for your answer" : "Offered",
         "accepted" => "Accepted",
+        "connecting" => "Connecting",
         "declined" => "Declined",
         "downloading" => "Downloading",
         "completed" => "Completed",
         "skipped" => "Skipped",
         "cancelled" => "Cancelled",
+        "cancelledByReceiver" => "Cancelled by the receiver",
         "cancelledBySender" => "Cancelled by the sender",
         "failed" => "Failed",
         _ => State
