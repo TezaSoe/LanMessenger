@@ -236,19 +236,34 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Messaging.MarkIncomingReadAsync(peerNodeId, ct);
 
     public async Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null)
+        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+        Action<string>? onMissingSource = null)
     {
         var pathList = paths.ToList();
         var offers = new List<FileOfferDto>();
+        // Several recipients see the same offer; the user hears about a missing file once.
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        Action<string>? missing = onMissingSource is null
+            ? null
+            : name =>
+            {
+                if (reported.Add(name))
+                    onMissingSource(name);
+            };
         foreach (var peerId in peerNodeIds.Distinct(StringComparer.Ordinal))
         {
             if (Peers.Find(peerId) is not { } peer)
                 continue;
-            if (await Transfers.SendFilesAsync(peer, pathList, ct, createdUtc).ConfigureAwait(false) is { } offer)
+            if (await Transfers.SendFilesAsync(peer, pathList, ct, createdUtc, missing).ConfigureAwait(false)
+                is { } offer)
                 offers.Add(offer);
         }
         return offers;
     }
+
+    /// <summary>Paths that saved transfer cards point at; the startup cleanup keeps matching pasted PNGs.</summary>
+    public Task<IReadOnlyList<string>> GetSavedPathsAsync(CancellationToken ct = default) =>
+        _transferStore is null ? Task.FromResult<IReadOnlyList<string>>([]) : _transferStore.GetSavedPathsAsync(ct);
 
     public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.AcceptAsync(transferId, ct: ct);
@@ -257,6 +272,12 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Transfers.RejectAsync(transferId, ct);
 
     public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.ResumeAsync(transferId, ct);
+
+    public Task<Transfers.TransferStartOutcome> TryAcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
+        Transfers.AcceptAsync(transferId, ct: ct);
+
+    public Task<Transfers.TransferStartOutcome> TryResumeTransferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.ResumeAsync(transferId, ct);
 
     public void CancelTransfer(Guid transferId) => Transfers.Cancel(transferId);

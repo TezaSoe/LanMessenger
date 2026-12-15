@@ -44,6 +44,9 @@ cards, popups and the status line — the nickname is shown. The peer list keeps
 second line, and names are sorted by what you see. The received-files folder still uses the peer's
 real name, so an existing folder and its files do not move.
 
+If `nicknames.json` cannot be written (read-only folder, full disk), the status line says
+"Could not save the nickname: …" and the previous name stays in place; the app keeps running.
+
 ## Files and folders
 
 Drag files or folders onto the conversation, or use the attach button. The receiver sees an offer
@@ -51,17 +54,62 @@ with the name and size and can accept or reject it. Before accepting, only **Acc
 are shown; **Cancel** appears while the receiver is connecting or downloading. The sender sees
 **Cancel** while the offer is waiting, accepted or downloading, and can pull it back: the receiver's
 card then reads "Cancelled by the sender". A receiver cancel shows "Cancelled" locally and
-"Cancelled by the receiver" on the sender. Cancelling an offer that was never accepted is the same
-as rejecting it. A cancelled or failed download can be **Resumed** from the card — unless the sender
-pulled the offer back or it was declined. Every final state is saved, so the same label is shown
-after a restart, and a later stale update cannot change it. Received files are verified with SHA-256
-before they are reported as complete.
+"Cancelled by the receiver" on the sender. An offer that is still waiting for an answer has only
+**Accept** and **Reject**; the receiver cannot cancel it. A cancelled or failed download can be **Resumed** from the card — unless the sender
+pulled the offer back, it was declined, or the offer is older than 30 minutes. Accepting an offer that
+has lapsed, or whose sender is offline, keeps the offer on screen instead of turning it into a
+failure: the card says "Expired", "No longer available" or "Sender is offline" and no action button
+is shown. Every final state is saved, so the same label is shown after a restart, and a later stale
+update cannot change it. Received files are verified with SHA-256 before they are reported as
+complete.
+
+After a restart, a card that was still waiting for an answer reads "Expired" with the note that it
+was closed by a restart; one that was connecting or downloading when the app closed reads
+"Interrupted" (incoming) or "Result unknown" (outgoing). These cards have no action buttons; the
+sender can offer the file again from the message it was attached to.
 
 - If a file of the same name exists, the receiver can **Keep both**; the new file is renamed
   (`report.pdf` → `report (2).pdf`) and the card shows the real saved name.
 - Images show a thumbnail on both sides. The picture is read into memory once and the file is never
   held open, so the received image can be moved, renamed or deleted while the app runs.
 - **Show in folder** reveals the saved file. The app never launches received files itself.
+
+### Pasting
+
+⌘V / Ctrl+V follows a fixed order: files on the clipboard first, then any non-empty text, then an
+image. Text copied from a spreadsheet often sits next to a picture, and that text is pasted as a
+message, never as the picture.
+
+- **Files and folders** are attached at their original path, exactly as if you had dragged them in.
+  Nothing is copied, renamed or moved, so a later edit to the file is what gets sent. Two files with
+  the same name from different folders stay two separate attachments.
+- **Text** that is a list of existing paths (one per line, quotes allowed) attaches those files and
+  folders; any other text is inserted into the message box once, and Ctrl+Z undoes it.
+- **A clipboard image** is saved as `Pasted image 2026-12-15 143210.png` in the `pasted` folder of the
+  data folder and attached like a file. A second image pasted in the same second gets `(2)` in its
+  name; an existing file is never overwritten. If the image cannot be read or saved, the status line
+  says so and the message box stays as it was.
+
+A pasted image is yours only until you send it: removing its chip deletes that PNG. At startup the
+app deletes PNGs in the `pasted` folder that are more than 30 days old and that no saved transfer
+card points at. Nothing outside that folder is ever touched.
+
+### If the source file moves or changes
+
+When you offer a file, the app remembers its size and last write time. Before each part of the
+download is served, the file is checked again:
+
+- **File was moved or deleted** — the file is gone at the sender's end.
+- **File was changed after it was sent** — the file's content or size changed since the offer.
+
+Both computers show the same sentence on the card, and the card is closed like any other failed
+transfer. For a folder or several files, the first affected file is named by its relative path, for
+example `Album/first.txt: File was moved or deleted`. "No longer available" still means the offer
+itself is gone, which is a different thing.
+
+Only that reason is sent over the network; the sender's own folder path never leaves the sender. If
+an attached file is already gone when you press Send, the status line names it instead of quietly
+sending the offer without it.
 
 ## Settings
 
@@ -73,7 +121,7 @@ before they are reported as complete.
 | LAN key | Shared secret. When set, only peers that know it can connect and fetch files. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
-| Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens. On macOS the app must first be moved to the Applications folder. |
+| Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens, including an entry turned off in Task Manager's Startup tab on Windows: show it as off and turn it on only when you tick the box here. On macOS the app must first be moved to the Applications folder. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |
 
 ## Single instance

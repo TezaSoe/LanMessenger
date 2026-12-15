@@ -40,6 +40,8 @@ internal sealed class StubChatService : IChatService
             LastSeenUtc = DateTimeOffset.UtcNow.AddSeconds(1)
         }, Removed: false, IsNew: true));
 
+    public void OfferIncoming(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);
+
     public void Deliver(ChatMessage message)
     {
         _history.Add(message);
@@ -63,7 +65,8 @@ internal sealed class StubChatService : IChatService
     public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
     public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+        Action<string>? onMissingSource = null) =>
         Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
     public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

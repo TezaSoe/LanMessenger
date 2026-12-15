@@ -18,16 +18,18 @@ public static class StartupRegistrars
         ?? throw new InvalidOperationException("Cannot find the path of the running executable.");
 
     /// <summary>Windows keeps the entry in HKCU\...\Run, which needs no administrator rights.</summary>
-    public static WindowsStartupRegistrar Windows(string executablePath, IWindowsRunKey? key = null)
+    public static WindowsStartupRegistrar Windows(string executablePath, IWindowsRunKey? key = null,
+        IWindowsStartupApproval? approval = null)
     {
-        if (key is null)
+        if (key is null || approval is null)
         {
             if (!OperatingSystem.IsWindows())
                 throw new PlatformNotSupportedException("The Windows Run key is only available on Windows.");
-            key = new RegistryRunKey();
+            key ??= new RegistryRunKey();
+            approval ??= new RegistryStartupApproval();
         }
 
-        return new WindowsStartupRegistrar(executablePath, key);
+        return new WindowsStartupRegistrar(executablePath, key, approval);
     }
 
     public static MacStartupRegistrar Mac(string executablePath, string? homeDirectory = null) =>

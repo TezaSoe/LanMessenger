@@ -212,7 +212,8 @@ public class SendTimingTests
         }
 
         public async Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null)
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+            Action<string>? onMissingSource = null)
         {
             if (OfferGate is not null)
                 await OfferGate.Task;

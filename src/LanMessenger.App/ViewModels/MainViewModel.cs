@@ -9,6 +9,7 @@ using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
 using LanMessenger.Core.Storage;
+using LanMessenger.Core.Transfers;
 using Microsoft.Extensions.Logging;
 
 namespace LanMessenger.App.ViewModels;
@@ -31,18 +32,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<Guid, TransferProgress> _deferredProgress = [];
     private bool _flushScheduled;
 
-    /// <summary>Owns the private copies made from pasted files; disposed when the chat closes.</summary>
-    private readonly AttachmentStaging _pasted = new();
+    /// <summary>Where clipboard images are saved; a removed chip's PNG is deleted from here.</summary>
+    private readonly string _pastedFolder;
 
     public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null,
         Microsoft.Extensions.Logging.ILogger? logger = null, TimeProvider? clock = null,
-        INicknameStore? nicknames = null)
+        INicknameStore? nicknames = null, string? dataFolder = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
         _nicknames = nicknames;
+        _pastedFolder = PastedImageStore.ForDataFolder(dataFolder ?? AppInfo.DataFolder);
         Settings = settings;
 
         if (_nicknames is not null)
@@ -230,10 +232,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // The offer hashes the files before it goes out; starting it first and sending the text
         // meanwhile means a large file never holds the text back.
+        MissingSourceText = null;
         var offerTask = chips.Count > 0
             ? OfferFilesAsync(nodeIds, chips, sentUtc)
             : null;
-
         if (hasText)
         {
             var sent = await _chat.SendTextAsync(nodeIds, text, sentUtc: textUtc);
@@ -254,7 +256,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             try
             {
                 var offers = await offerTask;
-                StatusText = offers.Count > 0 ? "File offer sent." : "File offer could not be sent.";
+                StatusText = MissingSourceText ??
+                             (offers.Count > 0 ? "File offer sent." : "File offer could not be sent.");
             }
             catch (Exception ex)
             {
@@ -267,8 +270,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
         List<string> nodeIds, List<AttachmentChip> chips, DateTimeOffset sentUtc)
     {
         var paths = chips.Select(c => c.Path).ToList();
-        return await _chat.SendFilesAsync(nodeIds, paths, createdUtc: sentUtc);
+        var missing = new List<string>();
+        try
+        {
+            return await _chat.SendFilesAsync(nodeIds, paths, createdUtc: sentUtc, onMissingSource: missing.Add);
+        }
+        finally
+        {
+            if (missing.Count > 0)
+                MissingSourceText = DescribeMissingSources(missing);
+        }
     }
+
+    /// <summary>The status line for files that were gone at Send; null when nothing was missing.</summary>
+    public string? MissingSourceText { get; private set; }
+
+    /// <summary>
+    /// One sentence for the files that disappeared between attaching and Send, naming them, so the offer
+    /// never goes out quietly without a file the user attached.
+    /// </summary>
+    public static string DescribeMissingSources(IReadOnlyList<string> missing) => missing.Count switch
+    {
+        0 => "",
+        1 => $"{missing[0]} was moved or deleted before it was sent.",
+        _ => $"{missing.Count} files were moved or deleted before they were sent: {string.Join(", ", missing)}."
+    };
 
     [RelayCommand]
     private async Task RetryPendingAsync()
@@ -345,8 +371,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         StatusText = $"Offering {paths.Count} item(s)…";
-        await _chat.SendFilesAsync(nodeIds, paths);
-        StatusText = "File offer sent.";
+        MissingSourceText = null;
+        var missing = new List<string>();
+        await _chat.SendFilesAsync(nodeIds, paths, onMissingSource: missing.Add);
+        if (missing.Count > 0)
+            MissingSourceText = DescribeMissingSources(missing);
+        StatusText = MissingSourceText ?? "File offer sent.";
     }
 
     // ---- Staged attachments (drafts) -------------------------------------------------------
@@ -376,46 +406,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Files or folders pasted from the clipboard: copy them into the chat's staging folder first,
-    /// then show chips for the copies, so the send never reaches back to the user's originals.
+    /// Puts a clipboard image that was just saved as a PNG into the compose box. The PNG lives in the
+    /// pasted folder and is deleted again when its chip is removed before sending.
     /// </summary>
-    public void StagePastedPaths(IReadOnlyList<string> paths)
-    {
-        var staged = _pasted.Stage(paths);
-        foreach (var path in staged)
-        {
-            var unique = UniqueAgainstChips(path);
-            var chip = new AttachmentChip(unique, isFolder: Directory.Exists(unique));
-            PendingAttachments.Add(chip);
-        }
-        OnPropertyChanged(nameof(HasPendingAttachments));
-        SendCommand.NotifyCanExecuteChanged();
-    }
+    public void StagePastedImage(string pngPath) => StagePaths([pngPath]);
 
-    /// <summary>Two pastes of the same name become "photo.jpg" and "photo (2).jpg" in the chips.</summary>
-    private string UniqueAgainstChips(string path)
+    /// <summary>Writes an encoded clipboard image as a PNG and shows it as a chip; failure keeps the box clear.</summary>
+    public async Task AddPastedImageAsync(byte[] png, DateTimeOffset now, CancellationToken ct = default)
     {
-        var candidate = path;
-        for (var n = 2; PendingAttachments.Any(chip =>
-                 string.Equals(chip.Label, Path.GetFileName(Path.TrimEndingDirectorySeparator(candidate)), StringComparison.Ordinal)); n++)
+        try
         {
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-            var renamed = Path.Combine(Path.GetDirectoryName(path)!,
-                $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
-            if (Directory.Exists(candidate))
-                Directory.Move(candidate, renamed);
-            else
-                File.Move(candidate, renamed);
-            candidate = renamed;
+            var path = await PastedImageStore.SaveAsync(_pastedFolder, png, now, ct);
+            StagePastedImage(path);
         }
-        return candidate;
+        catch (Exception ex)
+        {
+            StatusText = $"Could not save the pasted image: {ex.Message}";
+        }
     }
 
     [RelayCommand]
     private void RemoveAttachment(AttachmentChip chip)
     {
         PendingAttachments.Remove(chip);
-        _pasted.Remove(chip.Path);
+        PastedImageStore.Delete(_pastedFolder, chip.Path);
         OnPropertyChanged(nameof(HasPendingAttachments));
         SendCommand.NotifyCanExecuteChanged();
     }
@@ -600,8 +614,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // update may overwrite the card. The core already drops late reports; this guards against
         // events that race the local cancel on the UI thread. Two exceptions, as in the core: the
         // sender pulling the offer back wins even over a receiver self-cancel, and a receiver who
-        // cancelled their own download may resume it, which moves our card back to "downloading".
-        var isResume = transfer.State == "cancelledByReceiver" && progress.State == "downloading";
+        // cancelled their own download or whose download failed may resume it, which lifts the final
+        // mark and moves our card back to "downloading".
+        var isResume = transfer.State is "cancelledByReceiver" or "failed" && progress.State == "downloading";
+        // "Expired", "No longer available", "Interrupted" and "Result unknown" are end states with no
+        // action on the card: nothing a later event reports turns them back into a live transfer.
+        if (TransferStates.IsClosed(transfer.State) && progress.State != transfer.State)
+            return;
         if (!isResume &&
             progress.State != "cancelledBySender" &&
             transfer.State is "cancelled" or "cancelledBySender" or "cancelledByReceiver" &&
@@ -621,7 +640,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         transfer.Error = progress.Error;
         if (progress.State == "failed" && !string.IsNullOrEmpty(progress.Error))
             StatusText = progress.Error;
-        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "cancelledByReceiver" or "failed")
+        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "cancelledByReceiver" or "failed"
+            or TransferStates.Expired or TransferStates.Gone or TransferStates.Interrupted or TransferStates.Unknown)
             transfer.State = progress.State;
     }
 
@@ -767,7 +787,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     TotalBytes = record.TotalBytes,
                     BytesTransferred = record.BytesTransferred,
-                    State = record.State,
+                    // Offers live only in memory, so a row from an earlier session can never be
+                    // answered or continued: it shows what really happened, in one place.
+                    State = TransferStates.AfterRestart(record.State, record.IsIncoming),
                     Error = record.Error,
                     SavedPath = record.SavedPath
                 };
@@ -991,13 +1013,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Sets or clears a local nickname. It is stored on this computer only and refreshed in every
-    /// open view through <see cref="OnNicknameChanged"/>.
+    /// open view through <see cref="OnNicknameChanged"/>. A save that fails is reported in the status
+    /// text: the name stays usable for this session and the app does not crash.
     /// </summary>
-    public Task SetNicknameAsync(string nodeId, string? nickname) =>
-        _nicknames?.SetNicknameAsync(nodeId, nickname) ?? Task.CompletedTask;
+    public async Task SetNicknameAsync(string nodeId, string? nickname)
+    {
+        if (_nicknames is null)
+            return;
+        try
+        {
+            await _nicknames.SetNicknameAsync(nodeId, nickname);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            StatusText = $"Could not save the nickname: {ex.Message}";
+        }
+    }
 
     private void OnNicknameChanged(object? sender, string nodeId) => OnUi(() =>
     {
+        // Every card showing this peer is refreshed, including transfer cards loaded from history:
+        // those are not in the Transfers collection, so a rename would otherwise leave them stale.
+        foreach (var message in Messages.Where(m => m.PeerNodeId == nodeId))
+            message.RefreshSender();
+        foreach (var transfer in Timeline.OfType<TransferViewModel>().Where(t => t.PeerNodeId == nodeId))
+            transfer.RefreshSender();
+
         if (!_peerIndex.TryGetValue(nodeId, out var peer))
             return;
 
@@ -1008,8 +1049,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (Recipients.Any(p => p.NodeId == nodeId))
             OnPropertyChanged(nameof(ToLine));
 
-        foreach (var message in Messages.Where(m => m.PeerNodeId == nodeId))
-            message.RefreshSender();
         foreach (var transfer in Transfers.Where(t => t.PeerNodeId == nodeId))
             transfer.RefreshSender();
         NewMessages.Rename(nodeId, peer.Name);
@@ -1023,12 +1062,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Dispatcher.UIThread.Post(action);
     }
 
-    /// <summary>Stops pending coalesced repaints and removes every copy made from pasted files.</summary>
+    /// <summary>Stops pending coalesced repaints.</summary>
     public void Dispose()
     {
         _flushScheduled = false;
         _deferredProgress.Clear();
-        _pasted.Dispose();
         if (_nicknames is not null)
             _nicknames.Changed -= OnNicknameChanged;
     }

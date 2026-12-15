@@ -20,6 +20,13 @@ All notable changes to LAN Messenger are documented here. The format follows
   the received-files folder still uses the real name.
 - Settings shows a hint under Manual peers when an entry gives the message (hub) port instead of
   the discovery port; the hint never blocks Save and the entry is saved as typed.
+- **Paste files, folders and screenshots** — Ctrl+V / Cmd+V attaches files and folders at their
+  original paths, exactly like drag and drop: nothing is copied, renamed or moved, and two files with
+  the same name from different folders both stay attached. Text that names existing paths attaches
+  those files; any other text is pasted once, undo included. A clipboard image is saved as
+  `Pasted image yyyy-MM-dd HHmmss.png` in the `pasted` folder of the data folder and attached; its
+  PNG is deleted when the chip is removed before sending, and at startup PNGs older than 30 days that
+  no saved transfer card points at are removed. Pasting a file or image never also inserts text.
 
 ### Changed
 
@@ -35,6 +42,20 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Fixed
 
+- **Clear states for expired and lost file offers.** Accepting an offer that has lapsed, or whose
+  sender went offline or no longer holds it, now says "Expired", "Sender is offline" or "No longer
+  available" instead of starting a download that never begins; the state is saved on both sides and
+  no action button is left on the card. An unanswered offer expires after 30 minutes and both
+  computers show "Expired".
+- Cards left over from an earlier session show a closed state: "No longer available" for an offer,
+  "Interrupted" for an incoming transfer, "Result unknown" for an outgoing one. They offer no
+  Accept, Reject, Cancel or Resume button, and a completed transfer still reads "Completed".
+- A failed download that is resumed now carries the sender to "Completed" instead of leaving it at
+  "Failed"; a status from any peer other than the one holding the offer is ignored.
+- Start at login shows the real state when Windows Task Manager has turned the entry off, and
+  enabling it in Settings clears that marker; the app never re-enables it by itself.
+- Changing a nickname renames the transfer cards already in the timeline, and a nickname that
+  cannot be saved is reported in the status line instead of crashing the app.
 - The four header buttons stay fully visible at the minimum window width; the status line ends in an
   ellipsis and shows its full text in a tooltip, and the update notice no longer pushes the buttons
   out of the window.
@@ -43,15 +64,25 @@ All notable changes to LAN Messenger are documented here. The format follows
   order is the same again after a restart.
 - The discovery re-check sends its hello to the discovery port instead of the hub port, so a peer
   whose connection dropped is found again instead of staying missing.
-- **Cancelling file transfers works on both sides.** The receiver can cancel an offer before
-  accepting (the sender is told, like a decline) and a running download ("Cancelled" locally,
-  "Cancelled by the receiver" on the sender). The sender sees a Cancel button on outgoing cards
+- **Cancelling file transfers works on both sides.** An unanswered offer shows **Accept** and
+  **Reject**, and the receiver can cancel a running download ("Cancelled" locally, "Cancelled by the
+  receiver" on the sender). The sender sees a Cancel button on outgoing cards
   while offered, accepted or downloading; cancelling tells the receiver, and if the receiver cannot
   be reached the card still shows "Cancelled" and a later accept ends with "This offer is no longer
   available" instead of a generic error. A cancel is final on both sides: no later "cancelled",
   "failed", "accepted" or progress update overwrites the card, and the same label is shown after a
   reload. Resume is offered again after a failed or self-cancelled download, but not after
   "Cancelled by the sender" or "Declined".
+- **A source file that moved, vanished or changed is reported, not silently served.** The offer now
+  records the file's size and last write time; before serving, the sender checks both and answers
+  with a machine-readable reason instead of sending the wrong bytes. Both computers then show
+  "File was moved or deleted" or "File was changed after it was sent" on a failed card; a folder or
+  several files names the first affected file by its relative path. The sender's local path is
+  never sent. "No longer available" still means the offer itself is gone.
+- An attached file that is gone when Send is pressed is named in the status line instead of being
+  skipped without a word.
+- A transfer status update that carries no local path no longer erases the saved path, so the
+  sender's preview and a received file's "Show in folder" survive a restart.
 
 ## [1.0.0] - 2026-12-13
 

@@ -56,12 +56,32 @@ public interface IChatService
     /// <summary>
     /// Offers files to each peer. <paramref name="createdUtc"/> is the send time the sender already
     /// used for its text, so both sides order the card the same way; null means now.
+    /// <paramref name="onMissingSource"/> is called for each attached path that is gone at send time,
+    /// with the name the receiver would have seen, so the user is told instead of the file vanishing.
     /// </summary>
     Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds, IEnumerable<string> paths,
-        CancellationToken ct = default, DateTimeOffset? createdUtc = null);
+        CancellationToken ct = default, DateTimeOffset? createdUtc = null, Action<string>? onMissingSource = null);
     Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default);
     Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default);
     Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Accepts an offer and says whether it could start. An offer that is no longer held here comes
+    /// back as <see cref="Transfers.TransferStartOutcome.OfferGone"/>, so the card can say
+    /// "No longer available" instead of sitting at "Downloading 0%".
+    /// </summary>
+    async Task<Transfers.TransferStartOutcome> TryAcceptFileOfferAsync(Guid transferId, CancellationToken ct = default)
+    {
+        await AcceptFileOfferAsync(transferId, ct).ConfigureAwait(false);
+        return Transfers.TransferStartOutcome.Started;
+    }
+
+    /// <summary>The same outcome for a resumed download; a missing offer is handled like accept.</summary>
+    async Task<Transfers.TransferStartOutcome> TryResumeTransferAsync(Guid transferId, CancellationToken ct = default)
+    {
+        await ResumeTransferAsync(transferId, ct).ConfigureAwait(false);
+        return Transfers.TransferStartOutcome.Started;
+    }
     void CancelTransfer(Guid transferId);
     Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default);
     Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default);

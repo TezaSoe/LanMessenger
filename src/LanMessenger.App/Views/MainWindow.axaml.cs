@@ -1,10 +1,13 @@
 using System.Collections.Specialized;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using LanMessenger.App.Services;
 using LanMessenger.App.ViewModels;
 
 namespace LanMessenger.App.Views;
@@ -35,34 +38,100 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// ⌘V / Ctrl+V with files (or a list of existing paths) on the clipboard stages copies and adds
-    /// chips. Plain text falls through to the compose box, which pastes it as a message.
+    /// ⌘V / Ctrl+V. The key is marked handled before the first await, so the focused TextBox never also
+    /// inserts text for a file or image paste. Then, in order of priority: files (kept at their original
+    /// paths), non-empty text (pasted once by the focused box, undo included), a clipboard image (saved
+    /// as a PNG and attached).
     /// </summary>
-    private async void OnPasteFiles(object? sender, KeyEventArgs e)
+    private void OnPasteFiles(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.V ||
+        if (e.Handled || e.Key != Key.V ||
             !(e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) ||
             _viewModel is null)
             return;
 
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null)
+        var top = TopLevel.GetTopLevel(this);
+        if (top?.Clipboard is not { } clipboard)
             return;
 
-        var paths = new List<string>();
-        if (await clipboard.TryGetFilesAsync() is { Length: > 0 } files)
-            paths.AddRange(files.Select(item => item.TryGetLocalPath()).OfType<string>());
-
-        if (paths.Count == 0 && await clipboard.TryGetTextAsync() is { } text)
-            paths.AddRange(text.Split('\n')
-                .Select(line => line.Trim().Trim('"'))
-                .Where(path => File.Exists(path) || Directory.Exists(path)));
-
-        if (paths.Count == 0)
-            return;
-
-        _viewModel.StagePastedPaths(paths);
         e.Handled = true;
+        _ = PasteFromClipboardAsync(clipboard, top.FocusManager?.GetFocusedElement());
+    }
+
+    private async Task PasteFromClipboardAsync(IClipboard clipboard, IInputElement? focused)
+    {
+        var viewModel = _viewModel;
+        if (viewModel is null)
+            return;
+        try
+        {
+            var paths = new List<string>();
+            if (await clipboard.TryGetFilesAsync() is { Length: > 0 } files)
+                paths.AddRange(files.Select(item => item.TryGetLocalPath()).OfType<string>());
+
+            var text = paths.Count == 0 ? await clipboard.TryGetTextAsync() : null;
+            if (text is not null && !string.IsNullOrWhiteSpace(text))
+            {
+                // Text that is a list of existing paths attaches those files; any other text is a message.
+                paths.AddRange(ClipboardPaste.ExistingPaths(text));
+            }
+
+            if (paths.Count > 0)
+            {
+                // Originals, exactly as drag and drop: nothing is copied, renamed or moved.
+                viewModel.StagePaths(paths);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                PasteText(focused);
+                return;
+            }
+
+            if (await clipboard.TryGetBitmapAsync() is { } bitmap)
+                await AttachBitmapAsync(bitmap);
+        }
+        catch (Exception ex)
+        {
+            viewModel.StatusText = $"Could not paste: {ex.Message}";
+        }
+    }
+
+    private static void PasteText(IInputElement? focused)
+    {
+        var box = focused as TextBox ??
+                  (focused as Visual)?.GetVisualAncestors().OfType<TextBox>().FirstOrDefault();
+        // The box pastes the clipboard itself, so the text lands once and Ctrl+Z undoes it.
+        box?.Paste();
+    }
+
+    private async Task AttachBitmapAsync(Bitmap bitmap)
+    {
+        byte[] png;
+        try
+        {
+            // Encoding a clipboard image is slow enough to freeze the window; keep it off the UI thread.
+            png = await Task.Run(() =>
+            {
+                using var stream = new MemoryStream();
+                bitmap.Save(stream);
+                return stream.ToArray();
+            });
+        }
+        catch (Exception ex)
+        {
+            if (_viewModel is not null)
+                _viewModel.StatusText = $"Could not read the pasted image: {ex.Message}";
+            return;
+        }
+        finally
+        {
+            bitmap.Dispose();
+        }
+
+        if (_viewModel is not null)
+            await _viewModel.AddPastedImageAsync(png, DateTimeOffset.Now);
     }
 
     public void AttachViewModel(MainViewModel viewModel)
