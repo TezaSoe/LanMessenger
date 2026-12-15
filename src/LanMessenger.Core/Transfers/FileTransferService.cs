@@ -910,6 +910,10 @@ public sealed class FileTransferService : IAsyncDisposable
             var record = await _store.GetAsync(status.TransferId).ConfigureAwait(false);
             if (record is null || record.IsIncoming || record.PeerNodeId != status.FromNodeId)
                 return;
+            // A card that already ended for good keeps its label: the receiver's "cancelled" can arrive
+            // after our own cancel dropped the offer, and must not rewrite who cancelled.
+            if (record.State is TransferStates.Completed or TransferStates.Declined or TransferStates.Cancelled)
+                return;
 
             var error = state == "cancelledByReceiver" && status.Error is null
                 ? "Cancelled by the receiver"
@@ -1109,7 +1113,7 @@ public sealed class FileTransferService : IAsyncDisposable
     public async Task ServeFileAsync(HttpContext context, Guid transferId, string fileId)
     {
         if (!_outgoing.TryGetValue(transferId, out var transfer) ||
-            transfer.ExpiresUtc < _options.TimeProvider.GetUtcNow())
+            (!transfer.Accepted && transfer.ExpiresUtc < _options.TimeProvider.GetUtcNow()))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -1298,10 +1302,16 @@ public sealed class FileTransferService : IAsyncDisposable
             {
                 if (transfer.ExpiresUtc >= now)
                     continue;
+                // The lifetime is for answering. A transfer the receiver accepted runs to its end, however
+                // long it takes; until then the offer stays, so it can still be served and cancelled.
+                if (transfer.Accepted && !_finalStates.ContainsKey(id))
+                    continue;
                 // An unanswered offer expires on both sides: each side reports it here from its own
                 // clock, saves the card and offers no action, then drops the offer. The receiver
-                // runs the same check, so neither side has to tell the other.
-                Report(transfer.Offer, transfer.Offer.Title, 0, TransferStates.Expired, notify: false);
+                // runs the same check, so neither side has to tell the other. An answered one keeps
+                // the state it ended in ("Declined", "Completed") and is only dropped.
+                if (!transfer.Accepted && !transfer.Declined)
+                    Report(transfer.Offer, transfer.Offer.Title, 0, TransferStates.Expired, notify: false);
                 _outgoing.TryRemove(id, out _);
             }
             foreach (var (id, transfer) in _incoming)

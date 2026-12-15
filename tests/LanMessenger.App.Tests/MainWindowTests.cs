@@ -1322,7 +1322,7 @@ public class MainWindowTests
         }
     }
 
-    [Fact]
+    [AvaloniaFact]
     public async Task A_file_gone_at_send_is_named_in_the_status_line()
     {
         var chat = new RecordingChat();

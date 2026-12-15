@@ -160,6 +160,86 @@ public class TimeDependentTests
     }
 
     [Fact]
+    public async Task Only_an_unanswered_offer_expires()
+    {
+        await using var cluster = new TestCluster();
+        var clock = new FakeTimeProvider();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        Assert.True(await TestCluster.WaitUntilAsync(() => a.Peers.Find(b.Self.NodeId) is not null));
+
+        var source = Path.Combine(cluster.Root, "src", "answered.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        await File.WriteAllTextAsync(source, "answered or not");
+
+        var states = new ConcurrentQueue<(Guid Id, string State)>();
+        a.Transfers.ProgressChanged += (_, progress) => states.Enqueue((progress.TransferId, progress.State));
+        var bob = a.Peers.Find(b.Self.NodeId)!;
+        var declined = (await a.Transfers.SendFilesAsync(bob, [source]))!.TransferId;
+        var accepted = (await a.Transfers.SendFilesAsync(bob, [source]))!.TransferId;
+        var unanswered = (await a.Transfers.SendFilesAsync(bob, [source]))!.TransferId;
+        // The answers alone: the accepted download is still running when the lifetime passes.
+        a.Events.RaiseAnswer(new FileOfferResponse(declined, b.Self.NodeId, false));
+        a.Events.RaiseAnswer(new FileOfferResponse(accepted, b.Self.NodeId, true));
+
+        clock.Advance(a.Options.OfferLifetime + TimeSpan.FromMinutes(1));
+
+        async Task<string?> SavedStateAsync(Guid id) =>
+            (await a.GetTransfersAsync(b.Self.NodeId)).SingleOrDefault(t => t.Id == id)?.State;
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            await SavedStateAsync(unanswered) == TransferStates.Expired));
+        Assert.Equal(TransferStates.Declined, await SavedStateAsync(declined));
+        Assert.Equal(TransferStates.Accepted, await SavedStateAsync(accepted));
+        Assert.DoesNotContain((declined, TransferStates.Expired), states);
+        Assert.DoesNotContain((accepted, TransferStates.Expired), states);
+
+        a.Events.RaiseTransferStatus(new TransferStatus
+        {
+            TransferId = accepted,
+            FromNodeId = b.Self.NodeId,
+            State = TransferStates.Completed,
+            FileName = "answered.txt"
+        });
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            await SavedStateAsync(accepted) == TransferStates.Completed));
+        Assert.Contains((accepted, TransferStates.Completed), states);
+    }
+
+    [Fact]
+    public async Task A_late_receiver_cancel_does_not_rewrite_the_senders_own_cancel()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+        Assert.True(await TestCluster.WaitUntilAsync(() => a.Peers.Find(b.Self.NodeId) is not null));
+
+        var source = Path.Combine(cluster.Root, "src", "pulled-back.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        await File.WriteAllTextAsync(source, "pulled back");
+        var id = (await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]))!.TransferId;
+
+        async Task<string?> SavedStateAsync() =>
+            (await a.GetTransfersAsync(b.Self.NodeId)).SingleOrDefault(t => t.Id == id)?.State;
+        await a.Transfers.CancelOutgoingAsync(id);
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            await SavedStateAsync() == TransferStates.Cancelled));
+
+        a.Events.RaiseTransferStatus(new TransferStatus
+        {
+            TransferId = id,
+            FromNodeId = b.Self.NodeId,
+            State = "cancelled",
+            FileName = "pulled-back.txt"
+        });
+
+        // The report is handled in the background; give a wrong write the time to land.
+        await Task.Delay(500);
+        Assert.Equal(TransferStates.Cancelled, await SavedStateAsync());
+    }
+
+    [Fact]
     public async Task Retry_skips_a_message_that_is_still_being_delivered()
     {
         await using var cluster = new TestCluster();
