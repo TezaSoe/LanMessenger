@@ -43,9 +43,26 @@
   `gone` (offers live in memory only, so none can continue), `accepted`/`downloading` to `interrupted`
   for the receiver and `unknown` for the sender (the file may have arrived), and keeps every other
   state. `IsClosed` marks the states whose card shows no Accept, Reject, Cancel or Resume button.
-- An unanswered offer expires 30 minutes after it was created (`OfferLifetime`); both sides save
+- An unanswered offer expires 24 hours after it was created (`OfferLifetime`); both sides save
   `expired` and hide the action buttons.
-- Start at login on Windows: `WindowsStartupRegistrar` writes the `Run` value and mirrors the
-  `StartupApproved\Run` marker. `Read().Enabled` is false when the marker disables the entry, so
-  Settings shows the real state; `SetEnabled(true)` clears the marker. `StartupEntrySync` updates a
-  stale path but never re-enables a disabled entry.
+- Offer persistence (new): every offer and its files are saved in one transaction before a card is
+  shown, on both sides (`Transfers` table plus `TransferFiles`: relative path, size, SHA-256, access
+  token, local path, last write time, completed flag; new nullable columns offer expiry, lifetime and
+  receive folder on `Transfers`). `MessengerNode` backs an existing database up with `VACUUM INTO`
+  (`lanmessenger-backup-before-PersistTransferOffers.db`) before applying the `PersistTransferOffers`
+  migration, and `FileTransferService.RestoreAsync` puts the open offers back into memory before the
+  web host starts: sender rows `offered`/`accepted`/`downloading`/`failed`/`cancelledByReceiver` and
+  receiver rows `offered`/`accepted`/`downloading`/`failed`/`cancelled`. A receiver row that was
+  accepted or downloading becomes `failed` "Interrupted by a restart" with Resume. An offer that
+  expired while the app was closed becomes `expired` at startup. Rows without offer details or file
+  rows (v1.0.0) are not restored and keep the `AfterRestart` card. MainViewModel maps a row with
+  `AfterRestart` only when `IChatService.IsTransferHeld` says the service does not hold it.
+- Access tokens are cleared when a transfer can no longer be downloaded (`completed`, `declined`,
+  `skipped`, `expired`, `gone`, `cancelledBySender`); names and local paths are kept in the local
+  database and never sent to another peer.
+
+## Start at login on Windows
+- `WindowsStartupRegistrar` writes the `Run` value and mirrors the `StartupApproved\Run` marker.
+  `Read().Enabled` is false when the marker disables the entry, so Settings shows the real state;
+  `SetEnabled(true)` clears the marker. `StartupEntrySync` updates a stale path but never re-enables a
+  disabled entry.

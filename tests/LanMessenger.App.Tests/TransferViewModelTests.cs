@@ -161,8 +161,10 @@ public class TransferViewModelTests
             Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
         public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+        public bool IsTransferHeld(Guid transferId) => false;
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
         public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -290,6 +292,8 @@ public class TransferViewModelTests
 
         public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+
+        public bool IsTransferHeld(Guid transferId) => false;
 
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);

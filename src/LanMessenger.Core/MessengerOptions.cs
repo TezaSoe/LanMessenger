@@ -19,7 +19,7 @@ public sealed class MessengerOptions
 
     public TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan PeerTimeout { get; set; } = TimeSpan.FromSeconds(15);
-    public TimeSpan OfferLifetime { get; set; } = TimeSpan.FromMinutes(30);
+    public TimeSpan OfferLifetime { get; set; } = TimeSpan.FromHours(24);
     public TimeSpan OutboxRetryInterval { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>How long a connection attempt to a peer may take before it is abandoned as unreachable.</summary>

@@ -19,6 +19,7 @@ public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> opti
 {
     public DbSet<MessageRecord> Messages => Set<MessageRecord>();
     public DbSet<TransferRecord> Transfers => Set<TransferRecord>();
+    public DbSet<TransferFileRecord> Files => Set<TransferFileRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -45,7 +46,19 @@ public sealed class MessengerDbContext(DbContextOptions<MessengerDbContext> opti
             entity.Property(t => t.PeerName).HasMaxLength(256);
             entity.Property(t => t.Title).IsRequired();
             entity.Property(t => t.State).HasMaxLength(32);
+            entity.HasMany(t => t.Files).WithOne().HasForeignKey(f => f.TransferId).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(t => new { t.PeerNodeId, t.TimestampUnixMs });
+        });
+
+        modelBuilder.Entity<TransferFileRecord>(entity =>
+        {
+            entity.ToTable("TransferFiles");
+            entity.HasKey(f => f.Id);
+            entity.Property(f => f.FileId).HasMaxLength(64).IsRequired();
+            entity.Property(f => f.RelativePath).IsRequired();
+            entity.Property(f => f.Sha256).HasMaxLength(128).IsRequired();
+            entity.Property(f => f.AccessToken).HasMaxLength(128);
+            entity.Property(f => f.LocalPath);
         });
     }
 }

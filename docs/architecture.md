@@ -64,9 +64,15 @@ flowchart LR
 
 ## Storage
 
-SQLite via EF Core, one database in the data folder: `Messages` (with per-message state), `Transfers`,
-`Peers` is in memory only. Settings persist as JSON through `ISettingsStore`. Migrations are applied
-at startup.
+SQLite via EF Core, one database in the data folder: `Messages` (with per-message state), `Transfers`
+(with per-offer expiry and lifetime columns), `TransferFiles` (one row per offered file: relative
+path, size, SHA-256, download token, local path and write time), `Peers` is in memory only.
+File offers are saved with their files in one transaction before a card is shown, on both sides, and
+put back into memory at startup before the hub accepts connections. Access tokens are cleared once
+a transfer can no longer be downloaded; file names and local paths stay in the local database and
+never leave the machine. Before a migration runs on an existing database, one backup copy
+(`lanmessenger-backup-before-PersistTransferOffers.db`) is written with SQLite's `VACUUM INTO`.
+Migrations are applied at startup.
 
 ## Single instance
 

@@ -9,7 +9,11 @@
 | ephemeral | TCP | the sender's file stream endpoint, one per outgoing transfer session | no (chosen by the OS) |
 
 Incoming file downloads are authenticated with the LAN key (when one is set) and a per-request
-signature with a timestamp; the hub rejects calls the same way. Connections are made to the peer's
+signature with a timestamp; the hub rejects calls the same way. Every offered file carries its own
+random access token, and only the peer the offer belongs to may answer, download or cancel it. The
+tokens, file names and local paths of an offer are saved in the local database so offers survive a
+restart; the token is cleared as soon as the transfer can no longer be downloaded, and a local path
+is never sent to another peer or written to a log. Connections are made to the peer's
 address on the LAN only — the app never routes through a proxy, a relay or the internet (the only
 internet request is the optional GitHub update check in Help → About).
 

@@ -1134,7 +1134,7 @@ public class TransferTests
     }
 
     [Fact]
-    public async Task An_offer_left_over_by_a_restart_is_no_longer_available_when_accepted()
+    public async Task An_offer_left_over_by_a_restart_is_answerable_again()
     {
         var (cluster, a, b) = await PairAsync();
         await using var _ = cluster;
@@ -1146,12 +1146,17 @@ public class TransferTests
         await b.DisposeAsync();
 
         var reopened = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(),
-            TestCluster.NextDiscoveryPort(), dataDir: bobDirectory);
+            TestCluster.NextDiscoveryPort(), [a], dataDir: bobDirectory);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.Peers.Find(a.Self.NodeId) is not null),
+            "the restarted node must find the sender again");
         var saved = Assert.Single(await reopened.GetTransfersAsync(a.Self.NodeId));
-        Assert.True(TransferStates.IsClosed(TransferStates.AfterRestart(saved.State, isIncoming: true)));
+        // The offer was saved with its files, so the restart restores it answerable instead of
+        // closing the card: Accept starts the download and both sides end at "completed".
+        Assert.False(TransferStates.IsClosed(saved.State));
 
-        Assert.Equal(TransferStartOutcome.OfferGone, await reopened.Transfers.AcceptAsync(offer.TransferId));
-        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, TransferStates.Gone);
+        Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.AcceptAsync(offer.TransferId));
+        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, "completed");
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, "completed");
     }
 
     [Fact]

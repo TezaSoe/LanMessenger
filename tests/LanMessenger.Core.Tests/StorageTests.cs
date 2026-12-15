@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using LanMessenger.Core;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Storage;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace LanMessenger.Core.Tests;
@@ -47,13 +48,14 @@ public sealed class StorageTests : IDisposable
         await using (var db = await factory.CreateDbContextAsync())
         {
             var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
-            var initial = Assert.Single(pending);
-            Assert.EndsWith("_InitialCreate", initial);
+            var initial = Assert.Single(pending, m => m.EndsWith("_InitialCreate"));
+            Assert.EndsWith("_PersistTransferOffers", pending[^1]);
             await db.Database.MigrateAsync();
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
-            Assert.Equal(initial, Assert.Single(await db.Database.GetAppliedMigrationsAsync()));
+            Assert.Equal(pending, await db.Database.GetAppliedMigrationsAsync());
             Assert.Equal(0, await db.Messages.CountAsync());
             Assert.Equal(0, await db.Transfers.CountAsync());
+            Assert.Equal(0, await db.Files.CountAsync());
         }
 
         var reopened = CreateFactory();
@@ -61,8 +63,86 @@ public sealed class StorageTests : IDisposable
         {
             await db.Database.MigrateAsync();
             var applied = await db.Database.GetAppliedMigrationsAsync();
-            Assert.Single(applied);
+            Assert.Equal(2, applied.Count());
         }
+    }
+
+    [Fact]
+    public async Task Upgrading_a_v1_database_keeps_every_row_and_makes_one_backup()
+    {
+        var databasePath = Path.Combine(_directory, LocalStoreNotice.FileName);
+        var senderId = Guid.NewGuid().ToString();
+        var receiverId = Guid.NewGuid().ToString();
+        var v1Factory = CreateFactory(databasePath);
+        await using (var db = await v1Factory.CreateDbContextAsync())
+        {
+            // Bring the file to exactly the v1.0.0 schema, then fill it with raw SQL so the values
+            // that survive the migration are read back, not written back.
+            await db.Database.MigrateAsync("20261214092019_InitialCreate");
+            await db.Database.ExecuteSqlRawAsync($"""
+                INSERT INTO Messages (Id, LocalNodeId, PeerNodeId, PeerName, Text, TimestampUnixMs,
+                                      State, IsIncoming)
+                VALUES ('{Guid.NewGuid()}', 'local', 'alice', 'Alice', 'hello', 1000, 1, 1)
+                """);
+            await db.Database.ExecuteSqlRawAsync($"""
+                INSERT INTO Transfers (Id, LocalNodeId, PeerNodeId, PeerName, Title, State, SavedPath,
+                                       BytesTransferred, TotalBytes, IsIncoming, TimestampUnixMs)
+                VALUES ('{senderId}', 'local', 'bob', 'Bob', 'old.bin', 'completed', NULL,
+                        5, 5, 0, 2000)
+                """);
+            await db.Database.ExecuteSqlRawAsync($"""
+                INSERT INTO Transfers (Id, LocalNodeId, PeerNodeId, PeerName, Title, State, SavedPath,
+                                       BytesTransferred, TotalBytes, IsIncoming, TimestampUnixMs)
+                VALUES ('{receiverId}', 'local', 'carol', 'Carol', 'notes.txt', 'failed', '/tmp/notes.txt',
+                        10, 100, 1, 3000)
+                """);
+        }
+        SqliteConnection.ClearAllPools();
+
+        var factory2 = CreateFactory(databasePath);
+        // Same order as a real start: the backup first, then the migration.
+        var backupProblem = await DatabaseBackups.BackUpBeforeMigrationAsync(factory2, _directory,
+            DatabaseBackups.BackupBeforePersistTransferOffers);
+        Assert.True(File.Exists(Path.Combine(_directory, DatabaseBackups.BackupBeforePersistTransferOffers)),
+            $"the backup must exist after the first migration (problem: {backupProblem ?? "none"})");
+        await using (var db = await factory2.CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+
+            var message = Assert.Single(await db.Messages.ToListAsync());
+            Assert.Equal("alice", message.PeerNodeId);
+            Assert.Equal("hello", message.Text);
+            Assert.Equal(1000, message.TimestampUnixMs);
+            Assert.Equal(MessageState.Sent, message.State);
+            Assert.True(message.IsIncoming);
+            var transfers = await db.Transfers.OrderBy(t => t.TimestampUnixMs).ToListAsync();
+            Assert.Equal(2, transfers.Count);
+            Assert.Equal(senderId, transfers[0].Id.ToString());
+            Assert.Equal("bob", transfers[0].PeerNodeId);
+            Assert.Equal("completed", transfers[0].State);
+            Assert.Equal(5, transfers[0].BytesTransferred);
+            Assert.Null(transfers[0].SavedPath);
+            Assert.Null(transfers[0].OfferExpiresUnixMs);
+            Assert.Null(transfers[0].ReceiveFolder);
+            Assert.Empty(transfers[0].Files);
+            Assert.Equal(receiverId, transfers[1].Id.ToString());
+            Assert.Equal("failed", transfers[1].State);
+            Assert.Equal("/tmp/notes.txt", transfers[1].SavedPath);
+            Assert.Equal(100, transfers[1].TotalBytes);
+        }
+        SqliteConnection.ClearAllPools();
+
+        // A second start: already migrated, so no second backup with fresh content and no changes.
+        var before = File.GetLastWriteTimeUtc(Path.Combine(_directory, DatabaseBackups.BackupBeforePersistTransferOffers));
+        var factory3 = CreateFactory(databasePath);
+        await using (var db = await factory3.CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+            Assert.Equal(2, await db.Transfers.CountAsync());
+            Assert.Equal(1, await db.Messages.CountAsync());
+        }
+        SqliteConnection.ClearAllPools();
+        Assert.Equal(before, File.GetLastWriteTimeUtc(Path.Combine(_directory, DatabaseBackups.BackupBeforePersistTransferOffers)));
     }
 
     [Fact]
