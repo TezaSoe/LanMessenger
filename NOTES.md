@@ -22,7 +22,7 @@ machines and a release run on GitHub-hosted runners.
 
 Phase 1 — restructure and skeleton: .NET 10 projects, Avalonia shell, old code under `legacy/`.
 Phase 2 — UDP discovery (`Discovery/UdpDiscoveryService.cs`, `DiscoveryPacketCodec.cs`):
-HELLO / HELLO_ACK / HEARTBEAT / BYE on UDP 2425, per-interface subnet broadcast, nodeId
+HELLO / HELLO_ACK / HEARTBEAT / BYE on UDP 24700, per-interface subnet broadcast, nodeId
 persisted, 35 s peer expiry, manual peer add by IP, optional HMAC with a shared LAN key.
 Phase 3 — messaging (`Messaging/MessageService.cs`): 1:1 and multi-recipient, per-peer delivery,
 ACK, offline outbox with retry, duplicate-delivery guard for in-flight sends.

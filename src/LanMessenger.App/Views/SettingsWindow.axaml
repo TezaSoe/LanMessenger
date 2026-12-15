@@ -8,8 +8,8 @@
   <DockPanel Margin="20">
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
                 Spacing="8" Margin="0,16,0,0">
-      <Button Content="Cancel" Click="OnCancelClick"/>
-      <Button Content="Save" Classes="primary" Click="OnSaveClick"/>
+      <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick"/>
+      <Button x:Name="SaveButton" Content="Save" Classes="primary" Click="OnSaveClick"/>
     </StackPanel>
 
     <ScrollViewer>
@@ -40,6 +40,9 @@
         <StackPanel Spacing="4">
           <TextBlock Text="Manual peers (one IP or IP:port per line)"/>
           <TextBox Text="{Binding ManualPeers}" AcceptsReturn="True" Height="64" Watermark="192.168.1.20"/>
+          <TextBlock x:Name="ManualPeerHintText" Text="{Binding ManualPeerHint}"
+                     IsVisible="{Binding HasManualPeerHint}"
+                     TextWrapping="Wrap" FontSize="11" FontStyle="Italic"/>
         </StackPanel>
         <StackPanel Spacing="4">
           <TextBlock Text="Shared LAN key (optional)"/>

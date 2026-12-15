@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LanMessenger.Core.Discovery;
 using LanMessenger.Core.Models;
 
 namespace LanMessenger.Core.Storage;
@@ -48,8 +49,23 @@ public sealed class JsonSettingsStore : ISettingsStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_path))
-                return new AppSettings();
+            var settings = await ReadAsync(ct).ConfigureAwait(false);
+            Migrate(settings);
+            settings.SettingsVersion = AppSettings.CurrentVersion;
+            return settings;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<AppSettings> ReadAsync(CancellationToken ct)
+    {
+        if (!File.Exists(_path))
+            return new AppSettings();
+        try
+        {
             await using var stream = File.OpenRead(_path);
             return await JsonSerializer.DeserializeAsync<AppSettings>(stream, JsonOptions, ct).ConfigureAwait(false)
                    ?? new AppSettings();
@@ -58,9 +74,30 @@ public sealed class JsonSettingsStore : ISettingsStore
         {
             return new AppSettings();
         }
-        finally
+    }
+
+    /// <summary>
+    /// Files written by v1.0.0 saved the ports even when they were the defaults, so a moved default would
+    /// otherwise never reach an existing install. Only those exact numbers move; anything the user chose
+    /// stays. The two ports are independent.
+    /// </summary>
+    private static void Migrate(AppSettings settings)
+    {
+        if (settings.SettingsVersion >= AppSettings.CurrentVersion)
+            return;
+
+        if (settings.HubPort == DefaultPorts.LegacyHub)
+            settings.HubPort = DefaultPorts.Hub;
+        if (settings.DiscoveryPort == DefaultPorts.LegacyDiscovery)
+            settings.DiscoveryPort = DefaultPorts.Discovery;
+
+        for (var i = 0; i < settings.ManualPeers.Count; i++)
         {
-            _gate.Release();
+            var entry = settings.ManualPeers[i];
+            if (string.IsNullOrWhiteSpace(entry) || !UdpDiscoveryService.TryParseEndpoint(entry, out var peer))
+                continue;
+            if (peer.Port == DefaultPorts.LegacyDiscovery)
+                settings.ManualPeers[i] = $"{peer.Address}:{DefaultPorts.Discovery}";
         }
     }
 
@@ -69,6 +106,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            settings.SettingsVersion = AppSettings.CurrentVersion;
             var temp = _path + ".tmp";
             await using (var stream = File.Create(temp))
                 await JsonSerializer.SerializeAsync(stream, settings, JsonOptions, ct).ConfigureAwait(false);
