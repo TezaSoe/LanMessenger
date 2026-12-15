@@ -64,4 +64,12 @@ publish output.
 
 `.github/workflows/ci.yml` has three jobs: `test` (three operating systems, locked restore),
 `package` (five RIDs, uploaded as artifacts, tagged `contents: read`) and `release`
-(tag pushes only, `needs: package`, `contents: write`, `gh release create`).
+(`needs: package`, `contents: write`). The release job publishes on tag pushes (`v*`): it downloads
+the package artifacts, checks that `dist/` contains exactly the five expected packages, extracts the
+release notes from `CHANGELOG.md` and then creates the release — or updates it in place if it already
+exists, re-uploading the packages with `--clobber`. On a manual `workflow_dispatch` run it does the
+same steps as a dry run: nothing is published, and it writes a summary (packages and notes) to the
+job's step summary.
+
+Do not create the release by hand in the GitHub web UI: CI owns the release and its packages, and a
+manually created release would be replaced by the job.
