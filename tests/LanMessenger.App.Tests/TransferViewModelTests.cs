@@ -52,7 +52,7 @@ public class TransferViewModelTests
     }
 
     [AvaloniaFact]
-    public void A_received_transfer_cancelled_by_the_sender_says_so_and_is_not_declined()
+    public void A_received_transfer_cancelled_by_the_sender_says_so_and_cannot_resume()
     {
         using var chat = new TestChat();
         var transfer = new TransferViewModel(chat, Guid.NewGuid(), "photo.jpg", "Alice", "node-a",
@@ -61,7 +61,8 @@ public class TransferViewModelTests
         transfer.State = "cancelledBySender";
 
         Assert.Equal("Cancelled by the sender", transfer.StateLabel);
-        Assert.True(transfer.CanResume);
+        Assert.False(transfer.CanResume, "nothing can resume after the sender pulled the offer back");
+        Assert.False(transfer.CanCancel);
     }
 
     [AvaloniaFact]
@@ -156,7 +157,8 @@ public class TransferViewModelTests
 #pragma warning restore CS0067
 
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
@@ -166,7 +168,7 @@ public class TransferViewModelTests
         public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
@@ -279,7 +281,8 @@ public class TransferViewModelTests
 #pragma warning restore CS0067
 
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ChatMessage>>([]);
@@ -293,7 +296,8 @@ public class TransferViewModelTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+            Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

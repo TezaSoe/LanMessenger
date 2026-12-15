@@ -8,6 +8,16 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Added
 
+- **Start at login** — a Settings checkbox, off by default, writes a per-user login entry (Windows
+  `Run` key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray
+  when the tray is on, otherwise minimized. No administrator rights. The checkbox reads the real OS
+  state every time Settings opens; an entry that names an older installation is updated on startup,
+  and an entry you turned off in the OS is never re-created. On macOS the app must be in a stable
+  location such as `/Applications`; a translocated or temporary path is refused with a clear message.
+- **Local nicknames** — right-click a peer to set or clear a nickname. It is stored in
+  `nicknames.json` in the data folder, never sent over the network, and shown everywhere the peer
+  name appears, with the real name kept in the peer list's second line. Sorting uses the nickname;
+  the received-files folder still uses the real name.
 - Settings shows a hint under Manual peers when an entry gives the message (hub) port instead of
   the discovery port; the hint never blocks Save and the entry is saved as typed.
 
@@ -22,6 +32,26 @@ All notable changes to LAN Messenger are documented here. The format follows
   settings; a mixed network needs every machine on the same version.
 - If you opened the old ports by hand in a firewall or router, open `24700/udp` and `24701/tcp`
   instead.
+
+### Fixed
+
+- The four header buttons stay fully visible at the minimum window width; the status line ends in an
+  ellipsis and shows its full text in a tooltip, and the update notice no longer pushes the buttons
+  out of the window.
+- Files and the text of one Send now appear in the order they were sent — files first — on both
+  computers, even when the text arrives before the offer or the two clocks differ by hours. The
+  order is the same again after a restart.
+- The discovery re-check sends its hello to the discovery port instead of the hub port, so a peer
+  whose connection dropped is found again instead of staying missing.
+- **Cancelling file transfers works on both sides.** The receiver can cancel an offer before
+  accepting (the sender is told, like a decline) and a running download ("Cancelled" locally,
+  "Cancelled by the receiver" on the sender). The sender sees a Cancel button on outgoing cards
+  while offered, accepted or downloading; cancelling tells the receiver, and if the receiver cannot
+  be reached the card still shows "Cancelled" and a later accept ends with "This offer is no longer
+  available" instead of a generic error. A cancel is final on both sides: no later "cancelled",
+  "failed", "accepted" or progress update overwrites the card, and the same label is shown after a
+  reload. Resume is offered again after a failed or self-cancelled download, but not after
+  "Cancelled by the sender" or "Declined".
 
 ## [1.0.0] - 2026-12-13
 

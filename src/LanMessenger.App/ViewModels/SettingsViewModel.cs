@@ -2,16 +2,21 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using LanMessenger.Core;
 using LanMessenger.Core.Discovery;
 using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Startup;
 
 namespace LanMessenger.App.ViewModels;
 
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly IChatService _chat;
+    private readonly IStartupRegistrar? _startup;
+    private bool _applyingStartup;
 
-    public SettingsViewModel(IChatService chat, AppSettings settings)
+    public SettingsViewModel(IChatService chat, AppSettings settings, IStartupRegistrar? startup = null)
     {
         _chat = chat;
+        _startup = startup;
+        LoadStartAtLogin();
         _userName = settings.UserName;
         _groupName = settings.GroupName;
         _hubPort = settings.HubPort;
@@ -46,6 +51,10 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ManualPeerHint), nameof(HasManualPeerHint))]
     private string _manualPeers;
+    [ObservableProperty] private bool _startAtLogin;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStartupError))]
+    private string _startupError = "";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStatus))]
     private string _statusMessage = "";
@@ -53,6 +62,71 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _portsChanged;
 
     public bool HasStatus => !string.IsNullOrWhiteSpace(StatusMessage);
+
+    public bool CanChangeStartup => _startup is not null;
+
+    public bool HasStartupError => StartupError.Length > 0;
+
+    /// <summary>
+    /// Reads the real OS entry every time Settings opens. The entry may have been turned off outside
+    /// the app, so a saved value would be wrong.
+    /// </summary>
+    private void LoadStartAtLogin()
+    {
+        if (_startup is null)
+            return;
+        try
+        {
+            _applyingStartup = true;
+            StartAtLogin = _startup.Read().Enabled;
+        }
+        catch (Exception ex)
+        {
+            StartupError = $"Could not read the start-at-login setting: {ex.Message}";
+        }
+        finally
+        {
+            _applyingStartup = false;
+        }
+    }
+
+    partial void OnStartAtLoginChanged(bool value)
+    {
+        if (_applyingStartup || _startup is null)
+            return;
+
+        try
+        {
+            var result = _startup.SetEnabled(value);
+            if (result.Ok)
+            {
+                StartupError = "";
+                return;
+            }
+
+            StartupError = result.Error ?? "Could not change the start-at-login setting.";
+        }
+        catch (Exception ex)
+        {
+            StartupError = $"Could not change the start-at-login setting: {ex.Message}";
+        }
+
+        // Keep the checkbox at what the OS really has.
+        try
+        {
+            _applyingStartup = true;
+            StartAtLogin = _startup.Read().Enabled;
+        }
+        catch (Exception)
+        {
+            _applyingStartup = true;
+            StartAtLogin = !value;
+        }
+        finally
+        {
+            _applyingStartup = false;
+        }
+    }
 
     public bool HasManualPeerHint => ManualPeerHint.Length > 0;
 

@@ -146,7 +146,8 @@ public class VersionDisplayTests
         public AppSettings Settings { get; } = settings;
 
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
@@ -160,7 +161,7 @@ public class VersionDisplayTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
@@ -196,7 +197,8 @@ public class VersionDisplayTests
         public AppSettings Settings { get; } = new();
 
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
@@ -210,7 +212,7 @@ public class VersionDisplayTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

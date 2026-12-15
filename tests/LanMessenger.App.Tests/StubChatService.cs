@@ -1,0 +1,80 @@
+using LanMessenger.Core;
+using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Hubs;
+using LanMessenger.Core.Models;
+using LanMessenger.Core.Peers;
+using LanMessenger.Core.Storage;
+
+namespace LanMessenger.App.Tests;
+
+/// <summary>A chat service for view-model tests: peers and messages are raised by hand.</summary>
+internal sealed class StubChatService : IChatService
+{
+    private readonly List<ChatMessage> _history = [];
+
+    public PeerInfo Self { get; } = new()
+    {
+        NodeId = "self",
+        UserName = "Me",
+        HostName = "me"
+    };
+
+    public PeerRegistry Peers { get; } = new();
+    public AppSettings Settings { get; } = new();
+
+    public event EventHandler<PeerChange>? PeerChanged;
+    public event EventHandler<ChatMessage>? MessageReceived;
+#pragma warning disable CS0067 // the interface requires them; these tests never raise these.
+    public event EventHandler<MessageStateChanged>? MessageStateChanged;
+    public event EventHandler<FileOfferDto>? FileOfferReceived;
+    public event EventHandler<TransferProgress>? TransferProgressChanged;
+#pragma warning restore CS0067
+
+    public void Join(string nodeId, string userName, string host = "host") =>
+        PeerChanged?.Invoke(this, new PeerChange(new PeerInfo
+        {
+            NodeId = nodeId,
+            UserName = userName,
+            HostName = host,
+            Os = "Linux",
+            LastSeenUtc = DateTimeOffset.UtcNow.AddSeconds(1)
+        }, Removed: false, IsNew: true));
+
+    public void Deliver(ChatMessage message)
+    {
+        _history.Add(message);
+        MessageReceived?.Invoke(this, message);
+    }
+
+    public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
+        CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+        Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
+    public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ChatMessage>>(_history.Where(m => m.PeerNodeId == peerNodeId).ToList());
+
+    public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
+        CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+
+    public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
+    public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
+    public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
+        IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+        Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
+
+    public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
+    public void CancelTransfer(Guid transferId)
+    {
+    }
+
+    public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+}

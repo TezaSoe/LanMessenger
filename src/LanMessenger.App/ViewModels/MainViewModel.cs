@@ -8,6 +8,7 @@ using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
+using LanMessenger.Core.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace LanMessenger.App.ViewModels;
@@ -21,6 +22,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
     private readonly Dictionary<Guid, TransferViewModel> _transferIndex = new();
     private readonly Microsoft.Extensions.Logging.ILogger? _logger;
+    private readonly TimeProvider _clock;
+    private readonly INicknameStore? _nicknames;
 
     /// <summary>Byte counts repaint the card at most this often while a transfer is downloading.</summary>
     private static readonly TimeSpan TransferPaintInterval = TimeSpan.FromMilliseconds(250);
@@ -32,12 +35,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly AttachmentStaging _pasted = new();
 
     public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null,
-        Microsoft.Extensions.Logging.ILogger? logger = null)
+        Microsoft.Extensions.Logging.ILogger? logger = null, TimeProvider? clock = null,
+        INicknameStore? nicknames = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
         _logger = logger;
+        _clock = clock ?? TimeProvider.System;
+        _nicknames = nicknames;
         Settings = settings;
+
+        if (_nicknames is not null)
+            _nicknames.Changed += OnNicknameChanged;
 
         _chat.PeerChanged += OnPeerChanged;
         _chat.MessageReceived += OnMessageReceived;
@@ -214,9 +223,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasPendingAttachments));
         SendCommand.NotifyCanExecuteChanged();
 
+        // One send time for the whole Send: the files keep it, the text sits one millisecond after
+        // them, so the files come first in both timelines whatever order the network delivers them in.
+        var sentUtc = DateTimeOffset.FromUnixTimeMilliseconds(_clock.GetUtcNow().ToUnixTimeMilliseconds());
+        var textUtc = chips.Count > 0 ? sentUtc.AddMilliseconds(1) : sentUtc;
+
+        // The offer hashes the files before it goes out; starting it first and sending the text
+        // meanwhile means a large file never holds the text back.
+        var offerTask = chips.Count > 0
+            ? OfferFilesAsync(nodeIds, chips, sentUtc)
+            : null;
+
         if (hasText)
         {
-            var sent = await _chat.SendTextAsync(nodeIds, text);
+            var sent = await _chat.SendTextAsync(nodeIds, text, sentUtc: textUtc);
             OnUi(() =>
             {
                 foreach (var message in sent)
@@ -228,12 +248,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             });
         }
 
-        if (chips.Count > 0)
+        if (offerTask is not null)
         {
             StatusText = $"Offering {chips.Count} item(s)…";
             try
             {
-                var offers = await _chat.SendFilesAsync(nodeIds, chips.Select(c => c.Path));
+                var offers = await offerTask;
                 StatusText = offers.Count > 0 ? "File offer sent." : "File offer could not be sent.";
             }
             catch (Exception ex)
@@ -241,6 +261,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 StatusText = $"File offer failed: {ex.Message}";
             }
         }
+    }
+
+    private async Task<IReadOnlyList<FileOfferDto>> OfferFilesAsync(
+        List<string> nodeIds, List<AttachmentChip> chips, DateTimeOffset sentUtc)
+    {
+        var paths = chips.Select(c => c.Path).ToList();
+        return await _chat.SendFilesAsync(nodeIds, paths, createdUtc: sentUtc);
     }
 
     [RelayCommand]
@@ -432,7 +459,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
         else
         {
-            var added = new PeerViewModel(change.Peer);
+            var added = new PeerViewModel(change.Peer, _nicknames?.GetNickname(change.Peer.NodeId));
             added.PropertyChanged += OnPeerPropertyChanged;
             _peerIndex[change.Peer.NodeId] = added;
             Peers.Add(added);
@@ -501,7 +528,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (_transferIndex.ContainsKey(offer.TransferId))
             return;
         var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, offer.FromNodeId,
-            incoming: true, DateTimeOffset.Now, _launcher)
+            incoming: true, (offer.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames)
         {
             TotalBytes = offer.TotalBytes
         };
@@ -525,7 +552,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 NewMessages.Show(sender.NodeId, sender.Name, DescribeOffer(offer), sender.Unread);
         }
         OnPropertyChanged(nameof(ToLine));
-        StatusText = $"{offer.FromName} offers “{offer.Title}”";
+        StatusText = $"{DisplayName(offer.FromNodeId, offer.FromName)} offers “{offer.Title}”";
     });
 
     /// <summary>How an offer reads in the popup: a paperclip for files, a folder for a directory.</summary>
@@ -541,7 +568,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (!_transferIndex.TryGetValue(progress.TransferId, out var transfer))
         {
             transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName,
-                progress.PeerNodeId, progress.IsIncoming, DateTimeOffset.Now, _launcher)
+                progress.PeerNodeId, progress.IsIncoming,
+                (progress.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames)
             {
                 TotalBytes = progress.TotalBytes
             };
@@ -568,9 +596,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void ApplyTransferProgress(TransferViewModel transfer, TransferProgress progress)
     {
-        // A cancel is final: a stale offer, accept or decline must not overwrite the card.
-        if (transfer.State is "cancelled" or "cancelledBySender" &&
-            progress.State is "offered" or "accepted" or "declined")
+        // A cancel is final on either side: no later "cancelled", "failed", "accepted" or progress
+        // update may overwrite the card. The core already drops late reports; this guards against
+        // events that race the local cancel on the UI thread. Two exceptions, as in the core: the
+        // sender pulling the offer back wins even over a receiver self-cancel, and a receiver who
+        // cancelled their own download may resume it, which moves our card back to "downloading".
+        var isResume = transfer.State == "cancelledByReceiver" && progress.State == "downloading";
+        if (!isResume &&
+            progress.State != "cancelledBySender" &&
+            transfer.State is "cancelled" or "cancelledBySender" or "cancelledByReceiver" &&
+            progress.State is "offered" or "accepted" or "declined" or "downloading" or
+                "cancelled" or "cancelledBySender" or "cancelledByReceiver")
             return;
 
         _lastTransferPaint[progress.TransferId] = DateTimeOffset.UtcNow;
@@ -585,7 +621,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         transfer.Error = progress.Error;
         if (progress.State == "failed" && !string.IsNullOrEmpty(progress.Error))
             StatusText = progress.Error;
-        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "failed")
+        if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "cancelledByReceiver" or "failed")
             transfer.State = progress.State;
     }
 
@@ -726,7 +762,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
                 var card = new TransferViewModel(_chat, record.Id, record.Title, record.PeerName,
                     record.PeerNodeId, record.IsIncoming,
-                    DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher)
+                    DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher,
+                    _nicknames)
                 {
                     TotalBytes = record.TotalBytes,
                     BytesTransferred = record.BytesTransferred,
@@ -862,7 +899,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var vm = new MessageViewModel(message, _chat);
+        var vm = new MessageViewModel(message, _chat, _nicknames);
         _messageIndex[message.Id] = vm;
         Messages.Add(vm);
         InsertIntoTimeline(vm, message.TimestampUtc);
@@ -922,7 +959,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 existing.Peer = peer;
                 continue;
             }
-            var vm = new PeerViewModel(peer);
+            var vm = new PeerViewModel(peer, _nicknames?.GetNickname(peer.NodeId));
             vm.PropertyChanged += OnPeerPropertyChanged;
             _peerIndex[peer.NodeId] = vm;
             Peers.Add(vm);
@@ -949,6 +986,35 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void ReportUpdateAvailable(string latestVersion) =>
         UpdateNotice = $"Update available: {latestVersion}";
 
+    /// <summary>The local nickname when there is one, otherwise the name the peer sent.</summary>
+    public string DisplayName(string nodeId, string realName) => _nicknames?.GetNickname(nodeId) ?? realName;
+
+    /// <summary>
+    /// Sets or clears a local nickname. It is stored on this computer only and refreshed in every
+    /// open view through <see cref="OnNicknameChanged"/>.
+    /// </summary>
+    public Task SetNicknameAsync(string nodeId, string? nickname) =>
+        _nicknames?.SetNicknameAsync(nodeId, nickname) ?? Task.CompletedTask;
+
+    private void OnNicknameChanged(object? sender, string nodeId) => OnUi(() =>
+    {
+        if (!_peerIndex.TryGetValue(nodeId, out var peer))
+            return;
+
+        peer.Nickname = _nicknames?.GetNickname(nodeId);
+        ApplyPeerSort();
+        if (SelectedPeer?.NodeId == nodeId)
+            OnPropertyChanged(nameof(ConversationTitle));
+        if (Recipients.Any(p => p.NodeId == nodeId))
+            OnPropertyChanged(nameof(ToLine));
+
+        foreach (var message in Messages.Where(m => m.PeerNodeId == nodeId))
+            message.RefreshSender();
+        foreach (var transfer in Transfers.Where(t => t.PeerNodeId == nodeId))
+            transfer.RefreshSender();
+        NewMessages.Rename(nodeId, peer.Name);
+    });
+
     private static void OnUi(Action action)
     {
         if (Dispatcher.UIThread.CheckAccess())
@@ -963,6 +1029,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _flushScheduled = false;
         _deferredProgress.Clear();
         _pasted.Dispose();
+        if (_nicknames is not null)
+            _nicknames.Changed -= OnNicknameChanged;
     }
 }
 

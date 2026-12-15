@@ -67,6 +67,13 @@
         </StackPanel>
         <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
         <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
+        <StackPanel Spacing="4">
+          <CheckBox x:Name="StartAtLoginCheckBox" Content="Start LAN Messenger when I sign in"
+                    IsChecked="{Binding StartAtLogin}" IsEnabled="{Binding CanChangeStartup}"/>
+          <TextBlock x:Name="StartupErrorText" Text="{Binding StartupError}"
+                     IsVisible="{Binding HasStartupError}"
+                     TextWrapping="Wrap" FontSize="11"/>
+        </StackPanel>
         <CheckBox Content="Check for updates automatically (at most once a day)"
                   IsChecked="{Binding CheckForUpdates}"/>
 

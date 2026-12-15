@@ -53,7 +53,7 @@ flowchart LR
 
 | Failure | Behaviour |
 | --- | --- |
-| Peer disappears mid-conversation | Peer expires after 35 s of silence; messages queue in the outbox and retry. |
+| Peer disappears mid-conversation | Peer expires after 15 s of silence; messages queue in the outbox and retry. |
 | Hub unreachable (firewall, macOS Local Network) | Connect fails after 5 s; the message shows the failure and offers Retry; a "No route to host" case shows the macOS permission hint. |
 | Sender stalls during download | Transfer fails after 30 s of no data, never hangs. |
 | Port already bound | Startup error names the port and points at Settings → message port. |

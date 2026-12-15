@@ -129,13 +129,18 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
     {
         _logger.LogInformation("Discovery: re-checking {NodeId} ({Name}) after its hub connection closed",
             peer.NodeId, peer.UserName);
-        // Unicast to the address the peer last announced, so only they re-register.
-        var address = peer.PrimaryAddress;
-        IEnumerable<IPEndPoint>? unicast = null;
-        if (!string.IsNullOrEmpty(address) && IPAddress.TryParse(address, out var ip))
-            unicast = [new IPEndPoint(ip, peer.HubPort)];
+        IEnumerable<IPEndPoint>? unicast = ReCheckTarget(peer, _options) is { } target ? [target] : null;
         return SendAnnouncementAsync(CreateAnnouncement("hello"), unicast, ct);
     }
+
+    /// <summary>
+    /// Where a re-check hello goes: the address the peer last announced, on the discovery port. The
+    /// hub port only speaks TCP, so a hello sent there would never be heard.
+    /// </summary>
+    internal static IPEndPoint? ReCheckTarget(PeerInfo peer, MessengerOptions options) =>
+        !string.IsNullOrEmpty(peer.PrimaryAddress) && IPAddress.TryParse(peer.PrimaryAddress, out var ip)
+            ? new IPEndPoint(ip, options.DiscoveryPort)
+            : null;
 
     private DiscoveryAnnouncement CreateAnnouncement(string type) => new()
     {

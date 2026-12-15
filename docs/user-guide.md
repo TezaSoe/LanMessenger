@@ -4,7 +4,7 @@
 
 Start the app. It asks for your display name (the Windows/macOS user name by default) and immediately
 starts announcing itself on the local network. Every other machine on the same subnet running LAN
-LAN Messenger appears in the peer list within a few seconds; a peer disappears after about 35 seconds of
+LAN Messenger appears in the peer list within a few seconds; a peer disappears after about 15 seconds of
 silence.
 
 The settings, the SQLite database with messages and transfers, and the logs all live in the data
@@ -32,11 +32,29 @@ message offers **Retry**.
 New messages appear as items in the timeline; the view follows them when you are at the bottom and
 otherwise shows a **New messages ↓** indicator. Opening a conversation starts at the newest item.
 
+## Nicknames
+
+Right-click a peer and choose **Set nickname…** to give it a name of your own; **Clear nickname**
+removes it. The text is trimmed and may be up to 64 characters; an empty name clears it. A nickname
+is stored only on this computer, in `nicknames.json` beside `settings.json`, and it is never sent to
+the peer or to anyone else.
+
+Everywhere the peer name appears — the peer list, conversation title, To line, messages, transfer
+cards, popups and the status line — the nickname is shown. The peer list keeps the real name in its
+second line, and names are sorted by what you see. The received-files folder still uses the peer's
+real name, so an existing folder and its files do not move.
+
 ## Files and folders
 
 Drag files or folders onto the conversation, or use the attach button. The receiver sees an offer
-with the name and size and can accept or reject it. While a transfer runs you can cancel it; an
-interrupted transfer can be resumed from the timeline. Received files are verified with SHA-256
+with the name and size and can accept or reject it. Before accepting, only **Accept** and **Reject**
+are shown; **Cancel** appears while the receiver is connecting or downloading. The sender sees
+**Cancel** while the offer is waiting, accepted or downloading, and can pull it back: the receiver's
+card then reads "Cancelled by the sender". A receiver cancel shows "Cancelled" locally and
+"Cancelled by the receiver" on the sender. Cancelling an offer that was never accepted is the same
+as rejecting it. A cancelled or failed download can be **Resumed** from the card — unless the sender
+pulled the offer back or it was declined. Every final state is saved, so the same label is shown
+after a restart, and a later stale update cannot change it. Received files are verified with SHA-256
 before they are reported as complete.
 
 - If a file of the same name exists, the receiver can **Keep both**; the new file is renamed
@@ -55,6 +73,7 @@ before they are reported as complete.
 | LAN key | Shared secret. When set, only peers that know it can connect and fetch files. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
+| Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens. On macOS the app must first be moved to the Applications folder. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |
 
 ## Single instance

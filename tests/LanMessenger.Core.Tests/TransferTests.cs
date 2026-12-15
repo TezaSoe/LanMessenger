@@ -838,4 +838,282 @@ public class TransferTests
         Assert.True(result.IsIncoming);
         Assert.Equal("Cancelled by the sender", result.Error);
     }
+
+    private static async Task AssertStoredStateAsync(Hosting.MessengerNode node, string peerNodeId, Guid transferId, string state)
+    {
+        // Snapshots are saved off the UI thread, so the row can trail the card by a moment; wait
+        // for the expected state instead of reading once and racing the write.
+        string? actual = null;
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            var records = await node.GetTransfersAsync(peerNodeId);
+            actual = records.SingleOrDefault(r => r.Id == transferId)?.State ?? "(missing)";
+            if (actual == state)
+                return;
+            await Task.Delay(100);
+        }
+        Assert.Equal(state, actual);
+    }
+
+    [Fact]
+    public async Task The_receiver_can_cancel_an_offer_before_accepting_and_the_sender_sees_it_declined()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "not-accepted.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var senderDeclined = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "declined")
+                senderDeclined.TrySetResult(p);
+        };
+
+        await b.Transfers.CancelAsync(offer.TransferId);
+
+        var result = await senderDeclined.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.False(result.IsIncoming);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "declined");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "declined");
+    }
+
+    [Fact]
+    public async Task The_receiver_can_cancel_a_running_download_and_both_sides_show_cancelled()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "big.bin");
+        await CreateFileAsync(source, 4 * 1024 * 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var receiverCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var senderNotified = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "cancelled")
+                receiverCancelled.TrySetResult(p);
+        };
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "cancelledByReceiver")
+                senderNotified.TrySetResult(p);
+        };
+
+        await b.Transfers.AcceptAsync(offer.TransferId);
+        await b.Transfers.CancelAsync(offer.TransferId);
+
+        await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var senderResult = await senderNotified.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal("Cancelled by the receiver", senderResult.Error);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelled");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "cancelledByReceiver");
+    }
+
+    [Fact]
+    public async Task A_late_cancelled_report_does_not_overwrite_cancelled_by_sender()
+    {
+        // Cancelling before accepting must be final: even if a plain "cancelled" arrives afterwards
+        // (e.g. from a racing download task), the receiver's card and store keep the first final state.
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "race.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var receiverCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "cancelledBySender")
+                receiverCancelled.TrySetResult(p);
+        };
+
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+        await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
+        // A late report of the plain "cancelled" state must not replace "cancelledBySender".
+        typeof(Transfers.FileTransferService)
+            .GetMethod("Report", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(b.Transfers, [offer, offer.Title, 0L, "cancelled", null, null, true]);
+
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelledBySender");
+    }
+
+    [Fact]
+    public async Task A_sender_cancel_reaches_each_recipient_card_separately()
+    {
+        var (cluster, a, b, c) = await PairThreeAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "multi.txt");
+        await CreateFileAsync(source, 1024);
+        var offerB = await OfferAsync(a, b, source);
+        var offerC = await OfferAsync(a, c, source);
+
+        var bCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offerB.TransferId && p.State == "cancelledBySender")
+                bCancelled.TrySetResult(p);
+        };
+
+        // Cancelling to Bob must not disturb Carol's card.
+        await a.Transfers.CancelOutgoingAsync(offerB.TransferId);
+        await bCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await AssertStoredStateAsync(c, a.Self.NodeId, offerC.TransferId, "offered");
+    }
+
+    private static async Task<(TestCluster Cluster, Hosting.MessengerNode A, Hosting.MessengerNode B, Hosting.MessengerNode C)> PairThreeAsync()
+    {
+        var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+        var c = await cluster.AddNodeAsync("Carol", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Find(b.Self.NodeId) is not null && a.Peers.Find(c.Self.NodeId) is not null &&
+            b.Peers.Find(a.Self.NodeId) is not null && c.Peers.Find(a.Self.NodeId) is not null));
+        return (cluster, a, b, c);
+    }
+
+    [Fact]
+    public async Task Cancelling_to_an_unreachable_receiver_still_cancels_locally()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "offline.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var locallyCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "cancelled")
+                locallyCancelled.TrySetResult(p);
+        };
+
+        await b.StopAsync();
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+
+        var local = await locallyCancelled.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("Cancelled by you", local.Error);
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "cancelled");
+    }
+
+    [Fact]
+    public async Task The_sender_can_cancel_a_running_download_and_both_sides_show_it()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "huge.bin");
+        await CreateFileAsync(source, 32 * 1024 * 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var downloading = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receiverCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var senderCancelled = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId != offer.TransferId)
+                return;
+            if (p.State == "downloading")
+                downloading.TrySetResult(p);
+            if (p.State is "cancelledBySender" or "completed")
+                receiverCancelled.TrySetResult(p);
+        };
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State is "cancelled" or "completed")
+                senderCancelled.TrySetResult(p);
+        };
+
+        Assert.True(await b.Transfers.AcceptAsync(offer.TransferId));
+        await downloading.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+
+        var receiverResult = await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        var senderResult = await senderCancelled.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("cancelledBySender", receiverResult.State);
+        Assert.Equal("Cancelled by the sender", receiverResult.Error);
+        Assert.Equal("cancelled", senderResult.State);
+        Assert.Equal("Cancelled by you", senderResult.Error);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelledBySender");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "cancelled");
+    }
+
+    [Fact]
+    public async Task A_sender_cancel_that_races_the_receivers_decline_wins_on_both_sides()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "race.bin");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        // Both arrive at the same moment: the receiver declines while the sender pulls it back.
+        var reject = b.Transfers.RejectAsync(offer.TransferId);
+        var cancel = a.Transfers.CancelOutgoingAsync(offer.TransferId);
+        await Task.WhenAll(reject, cancel);
+        await Task.Delay(600);
+
+        Assert.Contains(await b.GetTransfersAsync(a.Self.NodeId),
+            t => t.Id == offer.TransferId && t.State == "cancelledBySender");
+        Assert.Contains(await a.GetTransfersAsync(b.Self.NodeId),
+            t => t.Id == offer.TransferId && t.State == "cancelled");
+        Assert.DoesNotContain(await a.GetTransfersAsync(b.Self.NodeId),
+            t => t.Id == offer.TransferId && t.State == "declined");
+    }
+
+    [Fact]
+    public async Task A_receiver_can_resume_after_cancelling_their_own_download()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        var source = Path.Combine(cluster.Root, "src", "resume.bin");
+        var hash = await CreateFileAsync(source, 4 * 1024 * 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var receiverCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receiverDone = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var senderDone = new TaskCompletionSource<TransferProgress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        b.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId != offer.TransferId)
+                return;
+            if (p.State == "cancelled")
+                receiverCancelled.TrySetResult();
+            if (p.State == "completed")
+                receiverDone.TrySetResult(p);
+        };
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId && p.State == "completed")
+                senderDone.TrySetResult(p);
+        };
+
+        Assert.True(await b.Transfers.AcceptAsync(offer.TransferId));
+        await b.Transfers.CancelAsync(offer.TransferId);
+        await receiverCancelled.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelled");
+
+        await b.Transfers.ResumeAsync(offer.TransferId);
+
+        var done = await receiverDone.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal("completed", done.State);
+        var senderResult = await senderDone.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("completed", senderResult.State);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "completed");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "completed");
+
+        var saved = Destination(b, "Alice", offer.Title);
+        Assert.True(File.Exists(saved), $"expected {saved}");
+        Assert.Equal(hash, Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(saved))).ToLowerInvariant());
+    }
 }

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using LanMessenger.App.ViewModels;
@@ -9,7 +10,6 @@ using LanMessenger.Core.Models;
 using LanMessenger.Core;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Hubs;
-using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
 using LanMessenger.Core.Storage;
 using System.Reflection;
@@ -1077,6 +1077,123 @@ public class MainWindowTests
     /// A chat service for the window and view-model tests: it records the read receipts it is asked
     /// to send and lets a test play peers, incoming messages and transfers.
     /// </summary>
+    [AvaloniaFact]
+    public void Transfer_card_shows_the_right_buttons_in_every_incoming_state()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        var offer = chat.OfferIncoming("node-a", "buttons.png");
+        Pump();
+
+        var card = Assert.Single(vm.Transfers);
+
+        // Offered: Accept and Reject, no Cancel and no Resume.
+        Assert.True(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.True(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferCancelButton")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+
+        // Connecting (accepted, download not started yet): only Cancel.
+        chat.Report(offer, "accepted", 0);
+        Pump();
+        Assert.False(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.False(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.True(FindButton(window, "TransferCancelButton")!.IsVisible);
+
+        chat.Report(offer, "downloading", 1024);
+        Pump();
+
+        // Downloading: only Cancel.
+        Assert.False(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.False(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.True(FindButton(window, "TransferCancelButton")!.IsVisible);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+
+        chat.Report(offer, "cancelled", 1024);
+        Pump();
+
+        // Self-cancelled: Resume, no Cancel.
+        Assert.False(FindButton(window, "TransferCancelButton")?.IsVisible ?? false);
+        Assert.True(FindButton(window, "TransferResumeButton")!.IsVisible);
+
+        chat.Report(offer, "cancelledBySender", 0);
+        Pump();
+
+        // Cancelled by the sender: no buttons at all, and the card stays final.
+        Assert.False(FindButton(window, "TransferCancelButton")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+        Assert.Equal("Cancelled by the sender", card.StateLabel);
+
+        chat.Report(offer, "downloading", 2048);
+        Pump();
+        Assert.Equal("Cancelled by the sender", card.StateLabel);
+    }
+
+    [AvaloniaFact]
+    public void Outgoing_card_shows_Cancel_while_offered_and_downloading_and_clicking_it_finalises()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        chat.OfferTransfer("node-a", "pull-back.png");
+        Pump();
+
+        var card = Assert.Single(vm.Transfers);
+        var cancelButton = FindButton(window, "TransferCancelOutgoingButton");
+        Assert.NotNull(cancelButton);
+        Assert.True(cancelButton!.IsVisible);
+
+        chat.Report(new LanMessenger.Core.Hubs.TransferProgress
+        {
+            TransferId = card.TransferId,
+            PeerName = "Alice",
+            PeerNodeId = "node-a",
+            IsIncoming = false,
+            FileName = "pull-back.png",
+            State = "downloading",
+            BytesTransferred = 512,
+            TotalBytes = 1024
+        }, "downloading", 512);
+        Pump();
+        Assert.True(FindButton(window, "TransferCancelOutgoingButton")!.IsVisible);
+
+        var outgoingCancel = FindButton(window, "TransferCancelOutgoingButton");
+        Assert.NotNull(outgoingCancel);
+        ClickButton(window, outgoingCancel!);
+        PumpUntil(() => card.State == "cancelled");
+
+        Assert.Equal("Cancelled", card.StateLabel);
+        Assert.False(FindButton(window, "TransferCancelOutgoingButton")?.IsVisible ?? false);
+    }
+
+    private static Button? FindButton(MainWindow window, string name) =>
+        window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == name);
+
+    /// <summary>Clicks a rendered button with real headless mouse input, so OnClick runs and the
+    /// bound command executes — the way a user clicks.</summary>
+    private static void ClickButton(Window window, Button button)
+    {
+        var topLeft = button.PointToScreen(default);
+        var size = button.Bounds.Size;
+        var point = new Point(topLeft.X + size.Width / 2, topLeft.Y + size.Height / 2);
+        window.MouseMove(point);
+        window.MouseDown(point, Avalonia.Input.MouseButton.Left);
+        window.MouseUp(point, Avalonia.Input.MouseButton.Left);
+    }
+
+    private static Button? FindContentButton(MainWindow window, string content) =>
+        window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
+            (b.Content as string) == content && b.IsVisible);
+
     private sealed class RecordingChat : IChatService, IDisposable
     {
         public PeerInfo Self { get; } = new()
@@ -1196,10 +1313,11 @@ public class MainWindowTests
         }
 
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default)
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null)
         {
             foreach (var peer in peerNodeIds)
                 foreach (var path in paths)
@@ -1289,7 +1407,8 @@ public class MainWindowTests
 #pragma warning restore CS0067
 
         public Task<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>> SendTextAsync(
-            IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default) =>
+            IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default,
+            DateTimeOffset? sentUtc = null) =>
             Task.FromResult<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>>([]);
 
         public Task<IReadOnlyList<LanMessenger.Core.Models.ChatMessage>> GetConversationAsync(
@@ -1306,7 +1425,8 @@ public class MainWindowTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>> SendFilesAsync(
-            IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default) =>
+            IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default,
+            DateTimeOffset? createdUtc = null) =>
             Task.FromResult<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>>([]);
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

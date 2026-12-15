@@ -60,7 +60,8 @@ public sealed class MessageService : IAsyncDisposable
     }
 
     public async Task<IReadOnlyList<ChatMessage>> SendTextAsync(
-        IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default)
+        IEnumerable<string> peerNodeIds, string text, CancellationToken ct = default,
+        DateTimeOffset? sentUtc = null)
     {
         if (string.IsNullOrWhiteSpace(text))
             return [];
@@ -79,7 +80,8 @@ public sealed class MessageService : IAsyncDisposable
                 PeerName = peer.UserName,
                 Text = text,
                 State = MessageState.Pending,
-                IsIncoming = false
+                IsIncoming = false,
+                TimestampUtc = sentUtc ?? DateTimeOffset.UtcNow
             };
 
             await _store.SaveMessageAsync(message, ct).ConfigureAwait(false);

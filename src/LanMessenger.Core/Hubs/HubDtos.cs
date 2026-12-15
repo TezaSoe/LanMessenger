@@ -18,6 +18,12 @@ public sealed record FileOfferDto
     public required IReadOnlyList<FileEntryDto> Files { get; init; }
     public long TotalBytes { get; init; }
     public DateTimeOffset ExpiresUtc { get; init; }
+
+    /// <summary>
+    /// When the sender composed the offer, to the millisecond. It orders the card against the
+    /// sender's text; missing from an older peer, the receiver then uses the receive time.
+    /// </summary>
+    public DateTimeOffset? CreatedUtc { get; init; }
 }
 
 public sealed record FileOfferReceived(FileOfferDto Offer);
@@ -39,11 +45,13 @@ public sealed record TransferProgress
 
     public bool IsIncoming { get; init; }
 
-    /// <summary>
-    /// The saved file for a received transfer; for a sent one, the local source, so the sender can
+    /// <summary>The saved file for a received transfer; for a sent one, the local source, so the sender can
     /// preview it at once. A folder transfer points at the folder on both sides.
     /// </summary>
     public string? LocalPath { get; init; }
+
+    /// <summary>The offer's creation time, so a live card sits where it will after a reload.</summary>
+    public DateTimeOffset? CreatedUtc { get; init; }
 }
 
 /// <summary>A receiver telling the sender what became of the transfer it offered.</summary>

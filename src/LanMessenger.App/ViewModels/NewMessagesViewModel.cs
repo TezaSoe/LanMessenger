@@ -65,6 +65,14 @@ public partial class NewMessagesViewModel : ObservableObject
         return row is not null && Rows.Remove(row);
     }
 
+    /// <summary>Updates the name shown on a sender's row after a local nickname changes.</summary>
+    public void Rename(string nodeId, string sender)
+    {
+        var row = Rows.FirstOrDefault(r => r.NodeId == nodeId);
+        if (row is not null)
+            row.Sender = sender;
+    }
+
     /// <summary>Closes the popup without touching the unread badges.</summary>
     public void Dismiss() => Rows.Clear();
 
