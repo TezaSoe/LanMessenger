@@ -40,6 +40,13 @@ public interface IChatService
         GetConversationAsync(peerNodeId, ct);
     Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Whether the transfer is held in memory in this session (live, or restored from the database at
+    /// startup). A held row shows its real saved state; only an unheld one is mapped with
+    /// <see cref="Transfers.TransferStates.AfterRestart"/>, because its offer cannot be acted on.
+    /// </summary>
+    bool IsTransferHeld(Guid transferId);
+
     /// <summary>Transfers inside [fromUtc, toUtcExclusive), oldest first.</summary>
     async Task<IReadOnlyList<TransferRecord>> GetTransferRangeAsync(string peerNodeId, DateTimeOffset fromUtc,
         DateTimeOffset toUtcExclusive, CancellationToken ct = default)

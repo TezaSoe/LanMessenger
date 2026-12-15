@@ -1,10 +1,14 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using LanMessenger.App.Services;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
 using LanMessenger.Core;
 using LanMessenger.Core.Startup;
+using LanMessenger.Core.Storage;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace LanMessenger.App.Tests;
@@ -91,5 +95,55 @@ public class StartupSettingsTests
         Assert.False(viewModel.CanChangeStartup);
         viewModel.StartAtLogin = true;
         Assert.False(viewModel.HasStartupError);
+    }
+
+    [Fact]
+    public async Task The_startup_cleanup_keeps_a_pasted_png_only_a_transfer_file_points_at()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "lanmessenger-cleanup-tests-" + Guid.NewGuid().ToString("N"));
+        var pastedFolder = Path.Combine(directory, "pasted");
+        Directory.CreateDirectory(pastedFolder);
+        var png = PastedImageStore.NextFilePath(pastedFolder, DateTimeOffset.UtcNow);
+        await File.WriteAllBytesAsync(png, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(png, DateTime.UtcNow.AddDays(-60));
+        var other = Path.Combine(pastedFolder, "nobody-wants-this.png");
+        await File.WriteAllBytesAsync(other, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddDays(-60));
+
+        var databasePath = Path.Combine(directory, LocalStoreNotice.FileName);
+        var options = new DbContextOptionsBuilder<MessengerDbContext>().UseSqlite($"Data Source={databasePath}").Options;
+        var factory = new CleanupFactory(options);
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        await new EfTransferStore(factory).SaveAsync(new TransferRecord
+        {
+            Id = Guid.NewGuid(), LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+            Title = "photo.png", State = "completed", IsIncoming = false, TimestampUnixMs = 1000,
+            Files =
+            [
+                new TransferFileRecord
+                {
+                    Id = Guid.NewGuid(), FileId = "f1", Position = 0, RelativePath = "photo.png",
+                    SizeBytes = 3, Sha256 = "hash", LocalPath = png, IsCompleted = true
+                }
+            ]
+        });
+
+        var removed = PastedImageStore.Cleanup(pastedFolder, DateTimeOffset.UtcNow,
+            await new EfTransferStore(factory).GetSavedPathsAsync());
+
+        Assert.Equal(1, removed);
+        Assert.True(File.Exists(png), "a pasted image a saved transfer points at must survive the cleanup");
+        Assert.False(File.Exists(other));
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(directory, recursive: true);
+    }
+
+    private sealed class CleanupFactory(DbContextOptions<MessengerDbContext> options)
+        : IDbContextFactory<MessengerDbContext>
+    {
+        public MessengerDbContext CreateDbContext() => new(options);
+        public Task<MessengerDbContext> CreateDbContextAsync(CancellationToken ct = default) =>
+            Task.FromResult(CreateDbContext());
     }
 }

@@ -787,9 +787,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     TotalBytes = record.TotalBytes,
                     BytesTransferred = record.BytesTransferred,
-                    // Offers live only in memory, so a row from an earlier session can never be
-                    // answered or continued: it shows what really happened, in one place.
-                    State = TransferStates.AfterRestart(record.State, record.IsIncoming),
+                    // A row the transfer service still holds (a live offer, or one restored from the
+                    // database at startup) shows its real saved state and keeps its buttons. Only a
+                    // row from an earlier session with no live offer behind it is mapped in one place
+                    // to what really happened, with no action button.
+                    State = _chat.IsTransferHeld(record.Id)
+                        ? record.State
+                        : TransferStates.AfterRestart(record.State, record.IsIncoming),
                     Error = record.Error,
                     SavedPath = record.SavedPath
                 };
