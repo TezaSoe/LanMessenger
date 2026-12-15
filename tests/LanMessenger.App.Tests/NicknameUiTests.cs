@@ -2,6 +2,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using LanMessenger.App.ViewModels;
 using LanMessenger.Core;
+using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Storage;
 using Xunit;
@@ -159,5 +160,69 @@ public class NicknameUiTests
             IsIncoming = true
         }, chat, store);
         Assert.Equal("Boss", message.Sender);
+    }
+
+    [AvaloniaFact]
+    public async Task Renaming_a_peer_updates_the_transfer_cards_already_in_the_timeline()
+    {
+        var (_, viewModel, temp) = await CreateAsync();
+        using var _ = temp;
+        var chat = (StubChatService)viewModel.Chat;
+        chat.Join("node-1", "Alice");
+        Dispatcher.UIThread.RunJobs();
+        viewModel.SelectedPeer = Assert.Single(viewModel.Peers);
+
+        chat.OfferIncoming(new FileOfferDto
+        {
+            TransferId = Guid.NewGuid(),
+            FromNodeId = "node-1",
+            FromName = "Alice",
+            Title = "invoice.pdf",
+            Files = [new FileEntryDto("file-1", "invoice.pdf", 10, "", "token")],
+            TotalBytes = 10,
+            ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30)
+        });
+        Dispatcher.UIThread.RunJobs();
+
+        var card = Assert.Single(viewModel.Transfers);
+        Assert.Equal("Alice", card.Sender);
+        Assert.Contains(card, viewModel.Timeline.OfType<TransferViewModel>());
+
+        await viewModel.SetNicknameAsync("node-1", "Boss");
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("Boss", card.Sender);
+    }
+
+    private sealed class FailingNicknameStore : INicknameStore
+    {
+        public event EventHandler<string>? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public string? GetNickname(string nodeId) => null;
+
+        public Task LoadAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task SetNicknameAsync(string nodeId, string? nickname, CancellationToken ct = default) =>
+            throw new IOException("nicknames.json is read-only");
+    }
+
+    [AvaloniaFact]
+    public async Task A_nickname_that_cannot_be_saved_is_reported_and_does_not_crash()
+    {
+        var viewModel = new MainViewModel(new StubChatService(), new AppSettings(),
+            nicknames: new FailingNicknameStore());
+        var chat = (StubChatService)viewModel.Chat;
+        chat.Join("node-1", "Alice");
+        Dispatcher.UIThread.RunJobs();
+
+        await viewModel.SetNicknameAsync("node-1", "Boss");
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("Could not save the nickname: nicknames.json is read-only", viewModel.StatusText);
+        Assert.Equal("Alice", Assert.Single(viewModel.Peers).Name);
     }
 }

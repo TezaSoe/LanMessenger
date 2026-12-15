@@ -168,7 +168,8 @@ public class TransferViewModelTests
         public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+            Action<string>? onMissingSource = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
@@ -296,7 +297,8 @@ public class TransferViewModelTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+            Action<string>? onMissingSource = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
         public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

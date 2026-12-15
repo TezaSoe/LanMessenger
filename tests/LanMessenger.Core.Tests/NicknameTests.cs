@@ -137,7 +137,7 @@ public class NicknameTests
             if (progress.TransferId == offer.TransferId && progress.State == "completed")
                 completed.TrySetResult(progress);
         };
-        Assert.True(await b.Transfers.AcceptAsync(offer.TransferId));
+        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
         var date = b.Options.TimeProvider.GetLocalNow().ToString("yyyy-MM-dd");

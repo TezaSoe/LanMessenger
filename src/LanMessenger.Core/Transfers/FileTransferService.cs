@@ -16,7 +16,8 @@ namespace LanMessenger.Core.Transfers;
 
 public sealed class FileTransferService : IAsyncDisposable
 {
-    private sealed record ServedFile(string FileId, string FullPath, string RelativePath, long Size, string Sha256, string Token);
+    private sealed record ServedFile(string FileId, string FullPath, string RelativePath, long Size,
+        long LastWriteTicks, string Sha256, string Token);
 
     private sealed class OutgoingTransfer
     {
@@ -136,7 +137,8 @@ public sealed class FileTransferService : IAsyncDisposable
     }
 
     public async Task<FileOfferDto?> SendFilesAsync(PeerInfo peer, IReadOnlyList<string> paths,
-        CancellationToken ct = default, DateTimeOffset? createdUtc = null)
+        CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+        Action<string>? onMissingSource = null)
     {
         var files = new List<ServedFile>();
         var entries = new List<FileEntryDto>();
@@ -144,7 +146,13 @@ public sealed class FileTransferService : IAsyncDisposable
 
         foreach (var path in paths)
         {
-            var expanded = Expand(path);
+            var expanded = Expand(path).ToList();
+            if (expanded.Count == 0)
+            {
+                // Attached but gone before Send: name it instead of dropping it without a word.
+                onMissingSource?.Invoke(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)));
+                continue;
+            }
             foreach (var (fullPath, relative) in expanded)
             {
                 if (files.Count >= 1000)
@@ -152,12 +160,16 @@ public sealed class FileTransferService : IAsyncDisposable
 
                 var info = new FileInfo(fullPath);
                 if (!info.Exists)
+                {
+                    onMissingSource?.Invoke(relative);
                     continue;
+                }
 
                 var sha = await ComputeSha256Async(fullPath, ct).ConfigureAwait(false);
                 var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24))
                     .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-                var file = new ServedFile(Guid.NewGuid().ToString("N"), fullPath, relative, info.Length, sha, token);
+                var file = new ServedFile(Guid.NewGuid().ToString("N"), fullPath, relative, info.Length,
+                    TruncateToSeconds(info.LastWriteTimeUtc), sha, token);
                 files.Add(file);
                 entries.Add(new FileEntryDto(file.FileId, file.RelativePath, file.Size, file.Sha256, file.Token));
             }
@@ -219,16 +231,22 @@ public sealed class FileTransferService : IAsyncDisposable
         return offer;
     }
 
-    public Task<bool> AcceptAsync(Guid transferId, string? destinationRoot = null, CancellationToken ct = default)
+    public async Task<TransferStartOutcome> AcceptAsync(Guid transferId, string? destinationRoot = null,
+        CancellationToken ct = default)
     {
         if (!_incoming.TryGetValue(transferId, out var incoming))
-            return Task.FromResult(false);
+        {
+            // The offer is only held in memory: if it is gone the card must say so and stay that way
+            // after a reload instead of sitting at "Downloading 0%".
+            await MarkStoredGoneAsync(transferId).ConfigureAwait(false);
+            return TransferStartOutcome.OfferGone;
+        }
         if (incoming.Task is not null)
-            return Task.FromResult(true);
+            return TransferStartOutcome.Started;
 
         var peer = _peers.Find(incoming.Offer.FromNodeId);
         if (peer is null)
-            return Task.FromResult(false);
+            return TransferStartOutcome.SenderOffline;
 
         if (destinationRoot is not null)
             incoming = new IncomingTransfer { Offer = incoming.Offer, DestinationRoot = destinationRoot };
@@ -259,7 +277,7 @@ public sealed class FileTransferService : IAsyncDisposable
                 Report(incoming.Offer, incoming.Offer.Title, 0, "failed", "Sender did not respond.");
             }
         }, CancellationToken.None);
-        return Task.FromResult(true);
+        return TransferStartOutcome.Started;
     }
 
     public async Task RejectAsync(Guid transferId, CancellationToken ct = default)
@@ -355,12 +373,22 @@ public sealed class FileTransferService : IAsyncDisposable
         }
     }
 
-    public async Task ResumeAsync(Guid transferId, CancellationToken ct = default)
+    public async Task<TransferStartOutcome> ResumeAsync(Guid transferId, CancellationToken ct = default)
     {
         if (!_incoming.TryGetValue(transferId, out var incoming))
-            return;
+        {
+            // A resume of an offer that is no longer held ends the same way as accept: the card says
+            // "No longer available" and stays that way after a reload.
+            await MarkStoredGoneAsync(transferId).ConfigureAwait(false);
+            return TransferStartOutcome.OfferGone;
+        }
         if (incoming.Task is not null && !incoming.Task.IsCompleted)
-            return;
+            return TransferStartOutcome.Started;
+
+        // Nothing can resume without the sender, so leave the card and its Resume button as they are
+        // and let the user try again instead of turning the card into a failure.
+        if (_peers.Find(incoming.Offer.FromNodeId) is null)
+            return TransferStartOutcome.SenderOffline;
 
         if (incoming.Cancellation.IsCancellationRequested)
         {
@@ -376,6 +404,7 @@ public sealed class FileTransferService : IAsyncDisposable
 
         incoming.Task = DownloadAsync(incoming);
         await Task.CompletedTask.ConfigureAwait(false);
+        return TransferStartOutcome.Started;
     }
 
     private async Task DownloadAsync(IncomingTransfer incoming)
@@ -445,6 +474,20 @@ public sealed class FileTransferService : IAsyncDisposable
         catch (OperationCanceledException)
         {
             Report(offer, offer.Title, totalReceived, "cancelled");
+        }
+        catch (SourceFileProblemException problem)
+        {
+            // The sender says the file is gone or changed since the offer; both sides show one sentence,
+            // naming the first affected file when the offer holds a folder or several files.
+            var text = SourceFileProblems.Describe(problem.Problem, problem.RelativePath,
+                severalFiles: !IsSingleFile(offer));
+            Report(offer, offer.Title, totalReceived, TransferStates.Failed, text);
+        }
+        catch (TransferGoneException)
+        {
+            // The sender no longer has the offer (HTTP 404). Both sides show "No longer available"
+            // and save it, and neither card ever shows the raw HTTP response.
+            Report(offer, offer.Title, totalReceived, TransferStates.Gone);
         }
         catch (Exception ex)
         {
@@ -631,8 +674,12 @@ public sealed class FileTransferService : IAsyncDisposable
             var append = response.StatusCode == HttpStatusCode.PartialContent && offset > 0;
             if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && offset > 0)
                 throw new IOException("Server rejected resume; delete the .part file to restart.");
+            // A known reason travels in the header; without one the old handling (missing offer) applies.
+            if (response.Headers.TryGetValues(SourceFileProblems.HeaderName, out var problemValues) &&
+                SourceFileProblems.FromHeaderValue(problemValues.FirstOrDefault()) is { } problem)
+                throw new SourceFileProblemException(problem, entry.RelativePath);
             if (response.StatusCode == HttpStatusCode.NotFound)
-                throw new IOException("This offer is no longer available.");
+                throw new TransferGoneException();
             response.EnsureSuccessStatusCode();
 
             var mode = append ? FileMode.Append : FileMode.Create;
@@ -720,7 +767,7 @@ public sealed class FileTransferService : IAsyncDisposable
                 return;
             }
         }
-        if (state is "cancelled" or "cancelledBySender")
+        if (state is "cancelled" or "cancelledBySender" or "expired" or "gone")
             _finalStates[offer.TransferId] = state;
 
         var isIncoming = _incoming.ContainsKey(offer.TransferId);
@@ -813,6 +860,86 @@ public sealed class FileTransferService : IAsyncDisposable
         finally
         {
             _persistGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Marks the saved card of an offer that is no longer in memory as "No longer available". Only a
+    /// card that could still look live is touched; a finished card keeps the state it ended in.
+    /// </summary>
+    private async Task MarkStoredGoneAsync(Guid transferId)
+    {
+        if (_store is null)
+            return;
+        try
+        {
+            var record = await _store.GetAsync(transferId).ConfigureAwait(false);
+            if (record is null || record.State is TransferStates.Completed or TransferStates.Declined
+                or TransferStates.Skipped or TransferStates.Cancelled or TransferStates.CancelledByReceiver
+                or TransferStates.CancelledBySender or TransferStates.Expired or TransferStates.Gone)
+                return;
+
+            record.State = TransferStates.Gone;
+            record.Error = null;
+            var seq = Interlocked.Increment(ref _persistCounter);
+            await SaveSnapshotAsync(record, seq).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to mark transfer {TransferId} as no longer available", transferId);
+        }
+    }
+
+    /// <summary>
+    /// Applies a receiver status to a saved card whose offer is no longer in memory, and tells the open
+    /// timeline about it. The card must be our own outgoing one for the peer that reported the status,
+    /// so a report can never move another peer's card.
+    /// </summary>
+    private async Task UpdateStoredFromStatusAsync(TransferStatus status)
+    {
+        if (_store is null)
+            return;
+
+        var state = status.State == "cancelled" ? "cancelledByReceiver" : status.State;
+        if (state is not ("downloading" or "completed" or "failed" or "declined" or "skipped"
+            or "cancelledByReceiver" or "gone" or "expired"))
+            return;
+
+        try
+        {
+            var record = await _store.GetAsync(status.TransferId).ConfigureAwait(false);
+            if (record is null || record.IsIncoming || record.PeerNodeId != status.FromNodeId)
+                return;
+
+            var error = state == "cancelledByReceiver" && status.Error is null
+                ? "Cancelled by the receiver"
+                : status.Error;
+            if (record.State == state && record.Error == error)
+                return;
+
+            record.State = state;
+            record.Error = error;
+            record.BytesTransferred = Math.Max(record.BytesTransferred, status.BytesTransferred);
+            var seq = Interlocked.Increment(ref _persistCounter);
+            await SaveSnapshotAsync(record, seq).ConfigureAwait(false);
+
+            ProgressChanged?.Invoke(this, new TransferProgress
+            {
+                TransferId = record.Id,
+                PeerName = record.PeerName,
+                PeerNodeId = record.PeerNodeId,
+                IsIncoming = false,
+                FileName = status.FileName,
+                BytesTransferred = record.BytesTransferred,
+                TotalBytes = record.TotalBytes,
+                State = state,
+                Error = error,
+                CreatedUtc = DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs)
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to update stored transfer {TransferId} from a status", status.TransferId);
         }
     }
 
@@ -922,7 +1049,15 @@ public sealed class FileTransferService : IAsyncDisposable
 
     private void OnTransferStatus(object? sender, TransferStatus status)
     {
-        if (!_outgoing.TryGetValue(status.TransferId, out var transfer) || transfer.PeerNodeId != status.FromNodeId)
+        if (!_outgoing.TryGetValue(status.TransferId, out var transfer))
+        {
+            // The offer can be gone from memory here (expired, or this is a late report) while the
+            // card is still on screen. A saved card still follows the receiver's report, but only
+            // when it is our own outgoing card for the peer that reported it.
+            _ = UpdateStoredFromStatusAsync(status);
+            return;
+        }
+        if (transfer.PeerNodeId != status.FromNodeId)
             return;
 
         // The receiver's cancel arrives as "cancelled"; on the sender's card it reads
@@ -934,10 +1069,11 @@ public sealed class FileTransferService : IAsyncDisposable
             : status.Error;
         if (_finalStates.TryGetValue(status.TransferId, out var finalState) && finalState != state)
         {
-            // A receiver who cancelled their own download can resume it, so "downloading" after
-            // "cancelledByReceiver" is a resume and lifts the final mark. Every other late status
-            // (the receiver's cancel, a decline, a failure, progress) still cannot overwrite it.
-            if (finalState == "cancelledByReceiver" && state == "downloading")
+            // A receiver who cancelled their own download or whose download failed can resume it, so
+            // "downloading" after "cancelledByReceiver" or "failed" is a resume and lifts the final
+            // mark; the sender then follows the transfer to "Completed". Every other late status
+            // (the receiver's cancel, a decline, progress) still cannot overwrite it.
+            if (finalState is "cancelledByReceiver" or "failed" && state == "downloading")
                 _finalStates.TryRemove(status.TransferId, out _);
             else
             {
@@ -946,7 +1082,8 @@ public sealed class FileTransferService : IAsyncDisposable
                 return;
             }
         }
-        var isFinal = state is "cancelledByReceiver" or "declined" or "completed" or "failed" or "skipped";
+        var isFinal = state is "cancelledByReceiver" or "declined" or "completed" or "failed" or "skipped"
+            or "gone" or "expired";
         if (isFinal)
             _finalStates[status.TransferId] = state;
 
@@ -998,13 +1135,26 @@ public sealed class FileTransferService : IAsyncDisposable
             return;
         }
 
-        if (!File.Exists(file.FullPath))
+        FileStream stream;
+        try
         {
-            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            stream = OpenSource(transfer, file);
+        }
+        catch (SourceFileProblemException problem)
+        {
+            var text = SourceFileProblems.Describe(problem.Problem, problem.RelativePath,
+                severalFiles: !IsSingleFile(transfer.Offer));
+            // The sender's own card says the same thing at once; the receiver reports it as well below.
+            Report(transfer.Offer, file.RelativePath, 0, TransferStates.Failed, text);
+            context.Response.StatusCode = problem.Problem == SourceFileProblem.Deleted
+                ? StatusCodes.Status404NotFound
+                : StatusCodes.Status409Conflict;
+            context.Response.Headers[SourceFileProblems.HeaderName] =
+                SourceFileProblems.ToHeaderValue(problem.Problem);
             return;
         }
 
-        await using var stream = new FileStream(file.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        await using var _ = stream;
         var length = stream.Length;
         var start = 0L;
         var end = length - 1;
@@ -1050,6 +1200,37 @@ public sealed class FileTransferService : IAsyncDisposable
             remaining -= read;
         }
     }
+
+    /// <summary>
+    /// Opens an offered file only while it still matches the size and write time recorded with the offer.
+    /// A missing or edited file becomes a <see cref="SourceFileProblemException"/>; the sender's local path
+    /// never leaves the process.
+    /// </summary>
+    private static FileStream OpenSource(OutgoingTransfer transfer, ServedFile file)
+    {
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(file.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new SourceFileProblemException(SourceFileProblem.Deleted, file.RelativePath);
+        }
+
+        var info = new FileInfo(file.FullPath);
+        if (info.Length == file.Size && TruncateToSeconds(info.LastWriteTimeUtc) == file.LastWriteTicks)
+            return stream;
+        stream.Dispose();
+        throw new SourceFileProblemException(SourceFileProblem.Changed, file.RelativePath);
+    }
+
+    /// <summary>
+    /// Whole seconds: NTFS, APFS and FAT agree on this and disagree below it, so both the offer and the
+    /// check use it and an untouched file is never called changed.
+    /// </summary>
+    private static long TruncateToSeconds(DateTime utc) =>
+        utc.Ticks - utc.Ticks % TimeSpan.TicksPerSecond;
 
     private static IEnumerable<(string FullPath, string RelativePath)> Expand(string path)
     {
@@ -1115,13 +1296,20 @@ public sealed class FileTransferService : IAsyncDisposable
             var now = _options.TimeProvider.GetUtcNow();
             foreach (var (id, transfer) in _outgoing)
             {
-                if (transfer.ExpiresUtc < now)
-                    _outgoing.TryRemove(id, out _);
+                if (transfer.ExpiresUtc >= now)
+                    continue;
+                // An unanswered offer expires on both sides: each side reports it here from its own
+                // clock, saves the card and offers no action, then drops the offer. The receiver
+                // runs the same check, so neither side has to tell the other.
+                Report(transfer.Offer, transfer.Offer.Title, 0, TransferStates.Expired, notify: false);
+                _outgoing.TryRemove(id, out _);
             }
             foreach (var (id, transfer) in _incoming)
             {
-                if (transfer.Offer.ExpiresUtc < now && transfer.Task is null)
-                    _incoming.TryRemove(id, out _);
+                if (transfer.Offer.ExpiresUtc >= now || transfer.Task is not null)
+                    continue;
+                Report(transfer.Offer, transfer.Offer.Title, 0, TransferStates.Expired, notify: false);
+                _incoming.TryRemove(id, out _);
             }
         }
     }

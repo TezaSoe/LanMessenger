@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Storage;
+using LanMessenger.Core.Transfers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -118,8 +119,44 @@ public class TimeDependentTests
 
         clock.Advance(a.Options.OfferLifetime + TimeSpan.FromMinutes(1));
 
-        Assert.False(await b.Transfers.AcceptAsync(offer.TransferId));
+        Assert.Equal(TransferStartOutcome.OfferGone, await b.Transfers.AcceptAsync(offer.TransferId));
         Assert.False(File.Exists(Path.Combine(b.Options.DownloadDirectory, "Alice", offer.Title)));
+    }
+
+    [Fact]
+    public async Task A_lapsed_offer_is_saved_as_expired_on_both_sides_without_an_error()
+    {
+        await using var cluster = new TestCluster();
+        var clock = new FakeTimeProvider();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        Assert.True(await TestCluster.WaitUntilAsync(() => b.Peers.Find(a.Self.NodeId) is not null));
+
+        var source = Path.Combine(cluster.Root, "src", "lapsed.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        await File.WriteAllTextAsync(source, "nobody answered");
+
+        var offers = new ConcurrentQueue<FileOfferDto>();
+        b.Transfers.OfferReceived += (_, offer) => offers.Enqueue(offer);
+        var senderStates = new ConcurrentQueue<string>();
+        a.Transfers.ProgressChanged += (_, progress) => senderStates.Enqueue(progress.State);
+        var receiverStates = new ConcurrentQueue<string>();
+        b.Transfers.ProgressChanged += (_, progress) => receiverStates.Enqueue(progress.State);
+        await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
+        Assert.True(await TestCluster.WaitUntilAsync(() => !offers.IsEmpty));
+        var offer = offers.Single();
+
+        clock.Advance(a.Options.OfferLifetime + TimeSpan.FromMinutes(1));
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await a.GetTransfersAsync(b.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Expired &&
+            (await b.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Expired));
+        Assert.Contains(TransferStates.Expired, senderStates);
+        Assert.Contains(TransferStates.Expired, receiverStates);
+        Assert.DoesNotContain("failed", senderStates);
+        Assert.DoesNotContain("failed", receiverStates);
     }
 
     [Fact]

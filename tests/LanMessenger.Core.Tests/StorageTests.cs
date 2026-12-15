@@ -130,6 +130,41 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_status_update_without_a_path_keeps_the_saved_path()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+
+        var store = new EfTransferStore(factory);
+        var id = Guid.NewGuid();
+        var saved = Path.Combine(_directory, "received", "photo.png");
+        await store.SaveAsync(new TransferRecord
+        {
+            Id = id, LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+            Title = "photo.png", State = "offered", IsIncoming = false, TimestampUnixMs = 1000,
+            SavedPath = saved
+        });
+
+        // Every following state report arrives without a path; the preview must survive them.
+        foreach (var state in new[] { "downloading", "failed" })
+        {
+            await store.SaveAsync(new TransferRecord
+            {
+                Id = id, LocalNodeId = "local", PeerNodeId = "alice", PeerName = "Alice",
+                Title = "photo.png", State = state, IsIncoming = false, TimestampUnixMs = 1000,
+                Error = state == "failed" ? "File was moved or deleted" : null
+            });
+        }
+
+        var stored = Assert.Single(await store.GetForPeerAsync("alice"));
+        Assert.Equal("failed", stored.State);
+        Assert.Equal("File was moved or deleted", stored.Error);
+        Assert.Equal(saved, stored.SavedPath);
+        Assert.Equal([saved], await store.GetSavedPathsAsync());
+    }
+
+    [Fact]
     public async Task Messages_roundtrip_ordered_and_filtered_by_peer()
     {
         var factory = CreateFactory();

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using LanMessenger.App.Services;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Storage;
+using LanMessenger.Core.Transfers;
 
 namespace LanMessenger.App.ViewModels;
 
@@ -140,6 +141,10 @@ public partial class TransferViewModel : ObservableObject
         "cancelledByReceiver" => "Cancelled by the receiver",
         "cancelledBySender" => "Cancelled by the sender",
         "failed" => "Failed",
+        TransferStates.Expired => "Expired",
+        TransferStates.Gone => "No longer available",
+        TransferStates.Interrupted => "Interrupted",
+        TransferStates.Unknown => "Result unknown",
         _ => State
     };
 
@@ -160,10 +165,32 @@ public partial class TransferViewModel : ObservableObject
     [RelayCommand]
     private async Task AcceptAsync()
     {
-        State = "downloading";
+        State = TransferStates.Downloading;
         // The hub connect and the answer run off the UI thread: an unreachable or slow sender must
         // not freeze the window while the transfer starts. Only the state update above touches the UI.
-        await Task.Run(() => _chat.AcceptFileOfferAsync(TransferId));
+        var outcome = await Task.Run(() => _chat.TryAcceptFileOfferAsync(TransferId));
+        if (outcome != TransferStartOutcome.Started)
+            ApplyStartOutcome(outcome, previous: TransferStates.Offered);
+    }
+
+    /// <summary>
+    /// A transfer that could not start says so on the card instead of sitting at "Downloading 0%".
+    /// An offer that is gone is closed for good (the core saves it); a sender that is only offline
+    /// leaves the offer pending, so the card keeps its Accept/Reject (or Resume) button.
+    /// </summary>
+    private void ApplyStartOutcome(TransferStartOutcome outcome, string previous)
+    {
+        switch (outcome)
+        {
+            case TransferStartOutcome.OfferGone:
+                State = TransferStates.Gone;
+                Error = null;
+                break;
+            case TransferStartOutcome.SenderOffline:
+                State = previous;
+                Error = "Sender is offline";
+                break;
+        }
     }
 
     [RelayCommand]
@@ -176,8 +203,12 @@ public partial class TransferViewModel : ObservableObject
     [RelayCommand]
     private async Task ResumeAsync()
     {
-        await _chat.ResumeTransferAsync(TransferId);
-        State = "downloading";
+        var previous = State;
+        var outcome = await Task.Run(() => _chat.TryResumeTransferAsync(TransferId));
+        if (outcome == TransferStartOutcome.Started)
+            State = TransferStates.Downloading;
+        else
+            ApplyStartOutcome(outcome, previous);
     }
 
     [RelayCommand]

@@ -1,9 +1,10 @@
 namespace LanMessenger.Core.Startup;
 
 /// <summary>
-/// What the operating system currently has for "start at login". <see cref="Enabled"/> is true whenever
-/// an entry exists, even if it names an old installation; <see cref="TargetPath"/> is the path read from
-/// it, or null when the entry cannot be parsed.
+/// What the operating system currently has for "start at login". <see cref="Enabled"/> is true when the
+/// OS will really start the app, so an entry the user turned off (in Task Manager, on Windows) reads as
+/// off even though the entry itself is still there; <see cref="TargetPath"/> is the path read from it,
+/// or null when the entry cannot be parsed.
 /// </summary>
 public readonly record struct StartupEntry(bool Enabled, string? TargetPath);
 
@@ -36,7 +37,8 @@ public static class StartupEntrySync
 {
     /// <summary>
     /// Updates an existing entry that points at an older installation. A missing entry is never
-    /// created, so a user who turned the entry off in the OS stays off.
+    /// created, and an entry the user turned off (Windows StartupApproved, a removed autostart file)
+    /// is never re-enabled, so someone who turned it off stays off.
     /// </summary>
     public static StartupUpdate RefreshStaleEntry(IStartupRegistrar registrar)
     {

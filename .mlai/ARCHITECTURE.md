@@ -26,3 +26,26 @@
   new ones independently; a `ManualPeers` entry naming 2425 moves too; anything else is kept), then
   stamps the current version. `SaveAsync` always writes the current version. Both paths return version 2,
   including a missing or corrupt file.
+
+## Transfer states (src/LanMessenger.Core/Transfers/TransferStates.cs)
+- Live states: `offered`, `accepted`, `downloading`, `completed`, `declined`, `failed`, `cancelled`,
+  `cancelledBySender`, `cancelledByReceiver`, `skipped`. Closed states that only a restart produces:
+  `expired`, `gone`, `interrupted`, `unknown`.
+- The receiver's reports change a live outgoing card; the sender's offer answer and its cancel or
+  withdraw change the receiver's card. `FileTransferService` keeps `_finalStates` per transfer id, so a
+  late `cancelled`, `declined`, `failed` or `completed` report cannot overwrite an earlier final state.
+  The one exception is a resume: `downloading` after `cancelledByReceiver` or `failed` lifts the final
+  mark, and the sender follows the download to `completed`.
+- A status is accepted only from the peer that holds the offer. `OnTransferStatus` returns early for a
+  live transfer reported by another node, and `UpdateStoredFromStatusAsync` compares the stored row's
+  peer id before it writes anything.
+- Every final state is persisted with the transfer row. `TransferStates.AfterRestart` maps `offered` to
+  `gone` (offers live in memory only, so none can continue), `accepted`/`downloading` to `interrupted`
+  for the receiver and `unknown` for the sender (the file may have arrived), and keeps every other
+  state. `IsClosed` marks the states whose card shows no Accept, Reject, Cancel or Resume button.
+- An unanswered offer expires 30 minutes after it was created (`OfferLifetime`); both sides save
+  `expired` and hide the action buttons.
+- Start at login on Windows: `WindowsStartupRegistrar` writes the `Run` value and mirrors the
+  `StartupApproved\Run` marker. `Read().Enabled` is false when the marker disables the entry, so
+  Settings shows the real state; `SetEnabled(true)` clears the marker. `StartupEntrySync` updates a
+  stale path but never re-enables a disabled entry.

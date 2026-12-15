@@ -124,7 +124,8 @@ public class HeaderLayoutTests
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null) =>
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+            Action<string>? onMissingSource = null) =>
             Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;

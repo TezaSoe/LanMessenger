@@ -38,6 +38,52 @@ public sealed class RegistryRunKey : IWindowsRunKey
 }
 
 /// <summary>
+/// The StartupApproved\Run flag Task Manager and Settings write when a user turns a Run entry off.
+/// The Run value stays in place; this marker decides whether Windows actually starts it.
+/// </summary>
+public interface IWindowsStartupApproval
+{
+    /// <summary>True when the OS marks this Run value as disabled by the user.</summary>
+    bool IsDisabled(string name);
+
+    /// <summary>Writes the enabled or disabled marker the OS understands.</summary>
+    void SetDisabled(string name, bool disabled);
+
+    /// <summary>Removes the marker entirely (the entry has no Run value any more).</summary>
+    void Clear(string name);
+}
+
+/// <summary>HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run.</summary>
+[SupportedOSPlatform("windows")]
+public sealed class RegistryStartupApproval : IWindowsStartupApproval
+{
+    private const string ApprovedKeyPath =
+        @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+    // A 12-byte binary value: 02 00 00 00 ... is enabled, 03 00 00 00 ... is disabled.
+    private static readonly byte[] EnabledValue = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    private static readonly byte[] DisabledValue = [0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    public bool IsDisabled(string name)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(ApprovedKeyPath);
+        return key?.GetValue(name) is byte[] { Length: > 0 } value && value[0] == DisabledValue[0];
+    }
+
+    public void SetDisabled(string name, bool disabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(ApprovedKeyPath);
+        key.SetValue(name, disabled ? DisabledValue : EnabledValue, RegistryValueKind.Binary);
+    }
+
+    public void Clear(string name)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(ApprovedKeyPath, writable: true);
+        key?.DeleteValue(name, throwOnMissingValue: false);
+    }
+}
+
+/// <summary>
 /// Starts the app through the per-user Run key. No administrator rights are needed, and disabling
 /// removes only this app's value.
 /// </summary>
@@ -46,11 +92,13 @@ public sealed class WindowsStartupRegistrar : IStartupRegistrar
     public const string ValueName = "LAN Messenger";
 
     private readonly IWindowsRunKey _key;
+    private readonly IWindowsStartupApproval? _approval;
 
-    public WindowsStartupRegistrar(string executablePath, IWindowsRunKey key)
+    public WindowsStartupRegistrar(string executablePath, IWindowsRunKey key, IWindowsStartupApproval? approval = null)
     {
         ExecutablePath = executablePath;
         _key = key;
+        _approval = approval;
     }
 
     public string ExecutablePath { get; }
@@ -62,6 +110,10 @@ public sealed class WindowsStartupRegistrar : IStartupRegistrar
         var value = _key.GetValue(ValueName);
         if (string.IsNullOrWhiteSpace(value))
             return new StartupEntry(false, null);
+        // Task Manager turns a Run entry off without deleting it: the value stays and the
+        // StartupApproved marker says "disabled", so the setting must show off as well.
+        if (_approval?.IsDisabled(ValueName) == true)
+            return new StartupEntry(false, ParseExecutable(value));
         return new StartupEntry(true, ParseExecutable(value));
     }
 
@@ -70,9 +122,18 @@ public sealed class WindowsStartupRegistrar : IStartupRegistrar
         try
         {
             if (enabled)
+            {
                 _key.SetValue(ValueName, BuildCommandLine(ExecutablePath));
+                // Enabling in Settings must really enable it, even after the user turned the same
+                // entry off in Task Manager; only this explicit call ever clears that marker.
+                _approval?.SetDisabled(ValueName, false);
+            }
             else
+            {
                 _key.DeleteValue(ValueName);
+                // Without the Run value the marker means nothing: clear it so a later enable works.
+                _approval?.Clear(ValueName);
+            }
             return StartupUpdate.Success(enabled);
         }
         catch (Exception ex)

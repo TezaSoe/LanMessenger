@@ -277,4 +277,94 @@ public class StartupRegistrarTests
 
         Assert.Equal("\"C:\\apps\\lanmessenger.exe\" --background", key.Values[WindowsStartupRegistrar.ValueName]);
     }
+
+    private sealed class FakeApproval : IWindowsStartupApproval
+    {
+        public HashSet<string> Disabled { get; } = new(StringComparer.Ordinal);
+
+        public bool ClearCallsDisabledMarker { get; private set; }
+
+        public bool IsDisabled(string name) => Disabled.Contains(name);
+
+        public void SetDisabled(string name, bool disabled)
+        {
+            if (disabled)
+                Disabled.Add(name);
+            else
+                Disabled.Remove(name);
+        }
+
+        public void Clear(string name)
+        {
+            if (Disabled.Remove(name))
+                ClearCallsDisabledMarker = true;
+        }
+    }
+
+    [Fact]
+    public void Windows_shows_off_when_task_manager_disabled_the_entry()
+    {
+        var key = new FakeRunKey();
+        var approval = new FakeApproval();
+        var registrar = new WindowsStartupRegistrar(@"C:\apps\lanmessenger.exe", key, approval);
+        Assert.True(registrar.SetEnabled(true).Ok);
+
+        // Task Manager keeps the Run value and only writes the StartupApproved marker.
+        approval.SetDisabled(WindowsStartupRegistrar.ValueName, true);
+
+        Assert.False(registrar.Read().Enabled);
+        Assert.True(key.Values.ContainsKey(WindowsStartupRegistrar.ValueName));
+    }
+
+    [Fact]
+    public void Windows_enabling_in_settings_clears_the_task_manager_marker()
+    {
+        var key = new FakeRunKey();
+        var approval = new FakeApproval();
+        var registrar = new WindowsStartupRegistrar(@"C:\apps\lanmessenger.exe", key, approval);
+        registrar.SetEnabled(true);
+        approval.SetDisabled(WindowsStartupRegistrar.ValueName, true);
+
+        var update = registrar.SetEnabled(true);
+
+        Assert.True(update.Ok);
+        Assert.True(update.Enabled);
+        Assert.False(approval.IsDisabled(WindowsStartupRegistrar.ValueName));
+        Assert.True(registrar.Read().Enabled);
+    }
+
+    [Fact]
+    public void Windows_disabling_the_setting_clears_a_leftover_marker()
+    {
+        var key = new FakeRunKey();
+        var approval = new FakeApproval();
+        var registrar = new WindowsStartupRegistrar(@"C:\apps\lanmessenger.exe", key, approval);
+        registrar.SetEnabled(true);
+        approval.SetDisabled(WindowsStartupRegistrar.ValueName, true);
+
+        var update = registrar.SetEnabled(false);
+
+        Assert.True(update.Ok);
+        Assert.False(update.Enabled);
+        Assert.False(key.Values.ContainsKey(WindowsStartupRegistrar.ValueName));
+        Assert.False(approval.IsDisabled(WindowsStartupRegistrar.ValueName));
+        Assert.True(approval.ClearCallsDisabledMarker || approval.Disabled.Count == 0);
+    }
+
+    [Fact]
+    public void Windows_sync_never_re_enables_an_entry_task_manager_turned_off()
+    {
+        var key = new FakeRunKey();
+        var approval = new FakeApproval();
+        new WindowsStartupRegistrar(@"C:\apps\lanmessenger-1.0\lanmessenger.exe", key, approval).SetEnabled(true);
+        approval.SetDisabled(WindowsStartupRegistrar.ValueName, true);
+        var current = new WindowsStartupRegistrar(@"C:\apps\lanmessenger-1.1\lanmessenger.exe", key, approval);
+
+        var update = StartupEntrySync.RefreshStaleEntry(current);
+
+        Assert.True(update.Ok);
+        Assert.False(update.Enabled);
+        Assert.True(approval.IsDisabled(WindowsStartupRegistrar.ValueName));
+        Assert.Contains("lanmessenger-1.0", key.Values[WindowsStartupRegistrar.ValueName]);
+    }
 }

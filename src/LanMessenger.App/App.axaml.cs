@@ -120,7 +120,8 @@ public partial class App : Application
                 // Nicknames are cosmetic; a bad file must not stop the app from starting.
             }
 
-            var viewModel = new MainViewModel(node, settings, logger: _activationLogger, nicknames: nicknames);
+            var viewModel = new MainViewModel(node, settings, logger: _activationLogger, nicknames: nicknames,
+                dataFolder: dataDirectory);
             viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
             viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
 
@@ -152,6 +153,9 @@ public partial class App : Application
 
             // Fire-and-forget: a slow or offline GitHub must never hold up the window.
             _ = CheckForUpdatesAtStartupAsync(store, settings, viewModel);
+
+            // Also fire-and-forget: old clipboard images are only housekeeping.
+            _ = CleanPastedImagesAsync(node, dataDirectory);
 
             // Quitting must finish before the Avalonia/NSApplication lifetime ends: an async void
             // Exit handler can be cut off mid-teardown by process exit, which leaves timers and
@@ -313,6 +317,23 @@ public partial class App : Application
         catch (Exception)
         {
             // An update check is a courtesy; it must never break startup.
+        }
+    }
+
+    /// <summary>
+    /// Removes clipboard PNGs that are older than 30 days and that no saved transfer card points at.
+    /// Only the "pasted" folder inside the app data folder is touched, and a failure is not worth a dialog.
+    /// </summary>
+    private static async Task CleanPastedImagesAsync(MessengerNode node, string dataDirectory)
+    {
+        try
+        {
+            var saved = await node.GetSavedPathsAsync().ConfigureAwait(false);
+            PastedImageStore.Cleanup(PastedImageStore.ForDataFolder(dataDirectory), DateTimeOffset.UtcNow, saved);
+        }
+        catch (Exception)
+        {
+            // Housekeeping only.
         }
     }
 

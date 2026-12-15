@@ -4,6 +4,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
+using LanMessenger.App.Services;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
 using LanMessenger.Core.Models;
@@ -884,44 +885,43 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void Pasted_paths_become_chips_of_private_copies_with_deduped_names()
+    public void Pasted_paths_keep_their_originals_and_two_files_with_one_name_both_stay()
     {
         var chat = new RecordingChat();
         using var _ = chat;
         var vm = CreateViewModel(chat);
-        var folder = Directory.CreateTempSubdirectory("lm-paste-");
+        var root = Directory.CreateTempSubdirectory("lm-paste-");
         try
         {
-            var source = Path.Combine(folder.FullName, "note.txt");
-            File.WriteAllText(source, "hello");
+            var first = Path.Combine(root.FullName, "one", "note.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(first)!);
+            File.WriteAllText(first, "hello");
 
-            vm.StagePastedPaths([source]);
-            var chip = Assert.Single(vm.PendingAttachments);
-            Assert.NotEqual(source, chip.Path);
-            Assert.Equal("hello", File.ReadAllText(chip.Path));
+            var album = Path.Combine(root.FullName, "album");
+            Directory.CreateDirectory(album);
+            File.WriteAllText(Path.Combine(album, "a.jpg"), "img");
 
-            var folderSource = Path.Combine(folder.FullName, "album");
-            Directory.CreateDirectory(folderSource);
-            File.WriteAllText(Path.Combine(folderSource, "a.jpg"), "img");
-            vm.StagePastedPaths([folderSource]);
-            var folderChip = vm.PendingAttachments[1];
-            Assert.True(Directory.Exists(folderChip.Path));
-            Assert.Equal("img", File.ReadAllText(Path.Combine(folderChip.Path, "a.jpg")));
+            vm.StagePaths([first, album]);
+            Assert.Equal([first, album], vm.PendingAttachments.Select(c => c.Path));
+            Assert.Equal("hello", File.ReadAllText(first));
+            Assert.True(Directory.Exists(album));
 
-            vm.StagePastedPaths([source]);
-            Assert.Equal(["note.txt", "📁 album", "note (2).txt"], vm.PendingAttachments.Select(c => c.Label));
+            // A second file with the same name from another folder is a separate attachment.
+            var second = Path.Combine(root.FullName, "two", "note.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(second)!);
+            File.WriteAllText(second, "other");
+            vm.StagePaths([second]);
+            Assert.Equal([first, album, second], vm.PendingAttachments.Select(c => c.Path));
+            Assert.Equal("other", File.ReadAllText(second));
 
-            // The original may go away; the staged copy is what gets sent.
-            File.Delete(source);
-            Assert.True(File.Exists(chip.Path));
-
-            var staged = chip.Path;
-            vm.RemoveAttachmentCommand.Execute(chip);
-            Assert.False(File.Exists(staged));
+            // Removing a chip only drops the attachment: the user's file is never moved or deleted.
+            vm.RemoveAttachmentCommand.Execute(vm.PendingAttachments[0]);
+            Assert.Equal(2, vm.PendingAttachments.Count);
+            Assert.Equal("hello", File.ReadAllText(first));
         }
         finally
         {
-            folder.Delete(true);
+            root.Delete(true);
             vm.Dispose();
         }
     }
@@ -1194,6 +1194,154 @@ public class MainWindowTests
         window.GetVisualDescendants().OfType<Button>().FirstOrDefault(b =>
             (b.Content as string) == content && b.IsVisible);
 
+    // ---- Pasted files and clipboard images --------------------------------------------------
+
+    private static MainViewModel ViewModelIn(RecordingChat chat, string dataFolder) =>
+        new(chat, new AppSettings(), dataFolder: dataFolder);
+
+    [Fact]
+    public void A_clipboard_image_becomes_a_png_chip_in_the_pasted_folder()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var root = Directory.CreateTempSubdirectory("lm-pasted-");
+        var vm = ViewModelIn(chat, root.FullName);
+        try
+        {
+            var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 7, 7 };
+            var at = new DateTimeOffset(2026, 12, 15, 14, 32, 10, TimeSpan.Zero);
+            vm.AddPastedImageAsync(png, at).GetAwaiter().GetResult();
+
+            var chip = Assert.Single(vm.PendingAttachments);
+            Assert.Equal(PastedImageStore.ForDataFolder(root.FullName), Path.GetDirectoryName(chip.Path));
+            Assert.Equal("Pasted image 2026-12-15 143210.png", Path.GetFileName(chip.Path));
+            Assert.Equal(png, File.ReadAllBytes(chip.Path));
+
+            // The PNG only belongs to the chip: removing the chip takes it, never anything else.
+            vm.RemoveAttachmentCommand.Execute(chip);
+            Assert.False(File.Exists(chip.Path));
+            Assert.Empty(vm.PendingAttachments);
+        }
+        finally
+        {
+            vm.Dispose();
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void A_second_image_pasted_in_the_same_second_gets_its_own_name()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var root = Directory.CreateTempSubdirectory("lm-pasted-");
+        var vm = ViewModelIn(chat, root.FullName);
+        try
+        {
+            var at = new DateTimeOffset(2026, 12, 15, 14, 32, 10, TimeSpan.Zero);
+            vm.AddPastedImageAsync([1], at).GetAwaiter().GetResult();
+            vm.AddPastedImageAsync([2], at).GetAwaiter().GetResult();
+
+            Assert.Equal(2, vm.PendingAttachments.Count);
+            Assert.NotEqual(vm.PendingAttachments[0].Path, vm.PendingAttachments[1].Path);
+            Assert.Equal("Pasted image 2026-12-15 143210 (2).png",
+                Path.GetFileName(vm.PendingAttachments[1].Path));
+            Assert.Equal([1], File.ReadAllBytes(vm.PendingAttachments[0].Path));
+            Assert.Equal([2], File.ReadAllBytes(vm.PendingAttachments[1].Path));
+        }
+        finally
+        {
+            vm.Dispose();
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void The_cleanup_removes_only_old_unreferenced_pngs_inside_the_pasted_folder()
+    {
+        var root = Directory.CreateTempSubdirectory("lm-clean-");
+        try
+        {
+            var folder = PastedImageStore.ForDataFolder(root.FullName);
+            Directory.CreateDirectory(folder);
+            var old = Path.Combine(folder, "Pasted image 2026-01-01 090000.png");
+            var oldKept = Path.Combine(folder, "Pasted image 2026-01-02 090000.png");
+            var recent = Path.Combine(folder, "Pasted image 2026-12-14 090000.png");
+            var outsider = Path.Combine(root.FullName, "Pasted image 2026-01-01 090000.png");
+            foreach (var path in new[] { old, oldKept, recent, outsider })
+                File.WriteAllBytes(path, [1, 2, 3]);
+
+            var now = new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+            foreach (var path in new[] { old, oldKept, outsider })
+                File.SetLastWriteTimeUtc(path, now.AddDays(-40).UtcDateTime);
+
+            var removed = PastedImageStore.Cleanup(folder, now, [oldKept]);
+
+            Assert.Equal(1, removed);
+            Assert.False(File.Exists(old));
+            Assert.True(File.Exists(oldKept));
+            Assert.True(File.Exists(recent));
+            Assert.True(File.Exists(outsider));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void Files_win_over_text_and_text_wins_over_an_image()
+    {
+        Assert.Equal(ClipboardPaste.Kind.Files, ClipboardPaste.Decide(hasFiles: true, "hello", hasImage: true));
+        // Copied spreadsheet text often sits next to a picture and must still paste as text.
+        Assert.Equal(ClipboardPaste.Kind.Text, ClipboardPaste.Decide(hasFiles: false, "hello", hasImage: true));
+        Assert.Equal(ClipboardPaste.Kind.Image, ClipboardPaste.Decide(hasFiles: false, "", hasImage: true));
+        Assert.Equal(ClipboardPaste.Kind.Image, ClipboardPaste.Decide(hasFiles: false, "   ", hasImage: true));
+        Assert.Equal(ClipboardPaste.Kind.Nothing, ClipboardPaste.Decide(hasFiles: false, null, hasImage: false));
+    }
+
+    [Fact]
+    public void Text_that_names_existing_paths_attaches_them_and_other_text_does_not()
+    {
+        var root = Directory.CreateTempSubdirectory("lm-paths-");
+        try
+        {
+            var first = Path.Combine(root.FullName, "one.txt");
+            var second = Path.Combine(root.FullName, "two.txt");
+            File.WriteAllText(first, "1");
+            File.WriteAllText(second, "2");
+
+            var listed = $"\"{first}\"\n{second}\n{Path.Combine(root.FullName, "missing.txt")}";
+            Assert.Equal([first, second], ClipboardPaste.ExistingPaths(listed));
+            Assert.Empty(ClipboardPaste.ExistingPaths("just a sentence"));
+            Assert.Empty(ClipboardPaste.ExistingPaths("   "));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task A_file_gone_at_send_is_named_in_the_status_line()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        chat.MissingSources.Add("note.txt");
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single(p => p.NodeId == "node-a");
+        try
+        {
+            await vm.SendFilesAsync([Path.Combine(Path.GetTempPath(), "note.txt")]);
+            Assert.Equal("note.txt was moved or deleted before it was sent.", vm.StatusText);
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
+
     private sealed class RecordingChat : IChatService, IDisposable
     {
         public PeerInfo Self { get; } = new()
@@ -1211,6 +1359,9 @@ public class MainWindowTests
         public List<string> MarkedRead { get; } = [];
 
         public List<(string Peer, string Path)> OfferedFiles { get; } = [];
+
+        /// <summary>Names the fake offer reports as gone at send time.</summary>
+        public List<string> MissingSources { get; } = [];
 
         public event EventHandler<PeerChange>? PeerChanged;
         public event EventHandler<ChatMessage>? MessageReceived;
@@ -1317,11 +1468,14 @@ public class MainWindowTests
             Task.FromResult<IReadOnlyList<ChatMessage>>([]);
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
-            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null)
+            IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
+            Action<string>? onMissingSource = null)
         {
             foreach (var peer in peerNodeIds)
                 foreach (var path in paths)
                     OfferedFiles.Add((peer, path));
+            foreach (var name in MissingSources)
+                onMissingSource?.Invoke(name);
             return Task.FromResult<IReadOnlyList<FileOfferDto>>([]);
         }
 
@@ -1426,7 +1580,7 @@ public class MainWindowTests
 
         public Task<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>> SendFilesAsync(
             IEnumerable<string> peerNodeIds, IEnumerable<string> paths, CancellationToken ct = default,
-            DateTimeOffset? createdUtc = null) =>
+            DateTimeOffset? createdUtc = null, Action<string>? onMissingSource = null) =>
             Task.FromResult<IReadOnlyList<LanMessenger.Core.Hubs.FileOfferDto>>([]);
 
         public Task AcceptFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
@@ -1435,6 +1589,46 @@ public class MainWindowTests
         public void CancelTransfer(Guid transferId) { }
         public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(LanMessenger.Core.AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [AvaloniaFact]
+    public void Rebuilt_cards_from_saved_rows_offer_no_action_buttons()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach (var (title, state, incoming) in new[]
+                 {
+                     ("left-offered.png", "offered", true),
+                     ("cut-off.png", "downloading", true),
+                     ("restart-lost.png", "accepted", false),
+                     ("done.png", "completed", true)
+                 })
+        {
+            chat.AddTransfer(new TransferRecord
+            {
+                Id = Guid.NewGuid(), PeerNodeId = "node-a", PeerName = "Alice", Title = title,
+                State = state, TimestampUnixMs = now, IsIncoming = incoming,
+                TotalBytes = 2048, BytesTransferred = state == "completed" ? 2048 : 0
+            });
+        }
+
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Count() == 4);
+        var cards = vm.Timeline.OfType<TransferViewModel>().ToDictionary(t => t.Title);
+        Assert.Equal(4, cards.Count);
+        Assert.Equal("No longer available", cards["left-offered.png"].StateLabel);
+        Assert.Equal("Interrupted", cards["cut-off.png"].StateLabel);
+        Assert.Equal("Result unknown", cards["restart-lost.png"].StateLabel);
+        Assert.Equal("Completed", cards["done.png"].StateLabel);
+        var window = CreateWindow(vm);
+        Pump();
+        Assert.False(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.False(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferCancelButton")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
     }
 }
 
