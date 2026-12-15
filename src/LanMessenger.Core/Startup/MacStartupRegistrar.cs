@@ -96,15 +96,19 @@ public sealed class MacStartupRegistrar : IStartupRegistrar
         }
     }
 
-    /// <summary>Finds the nearest ancestor directory whose name ends in .app.</summary>
+    /// <summary>
+    /// Finds the nearest ancestor directory whose name ends in .app. The path is cut as text, because
+    /// Path.GetDirectoryName rewrites the separators of a macOS path when this runs on Windows.
+    /// </summary>
     public static string? AppBundle(string executablePath)
     {
-        var directory = Path.GetDirectoryName(executablePath);
-        while (!string.IsNullOrEmpty(directory))
+        var path = executablePath;
+        int separator;
+        while ((separator = path.LastIndexOfAny(['/', '\\'])) > 0)
         {
-            if (directory.EndsWith(".app", StringComparison.Ordinal))
-                return directory;
-            directory = Path.GetDirectoryName(directory);
+            path = path[..separator];
+            if (path.EndsWith(".app", StringComparison.Ordinal))
+                return path;
         }
 
         return null;

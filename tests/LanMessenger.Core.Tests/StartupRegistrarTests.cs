@@ -209,6 +209,14 @@ public class StartupRegistrarTests
         Assert.Equal(newBundle, current.Read().TargetPath);
     }
 
+    [Theory]
+    [InlineData("/Applications/LAN Messenger.app/Contents/MacOS/LanMessenger")]
+    [InlineData("/Applications/LAN Messenger.app\\Contents\\MacOS\\LanMessenger")]
+    public void Mac_bundle_path_keeps_its_separators_on_every_test_machine(string executable)
+    {
+        Assert.Equal("/Applications/LAN Messenger.app", MacStartupRegistrar.AppBundle(executable));
+    }
+
     // ---- Windows (per-user Run key) ----
 
     [Fact]
