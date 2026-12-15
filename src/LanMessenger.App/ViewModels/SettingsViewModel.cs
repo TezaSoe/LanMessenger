@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using LanMessenger.Core;
+using LanMessenger.Core.Discovery;
 using LanMessenger.Core.Hosting;
 
 namespace LanMessenger.App.ViewModels;
@@ -29,8 +30,12 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private string _userName;
     [ObservableProperty] private string _groupName;
-    [ObservableProperty] private decimal _hubPort;
-    [ObservableProperty] private decimal _discoveryPort;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ManualPeerHint), nameof(HasManualPeerHint))]
+    private decimal _hubPort;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ManualPeerHint), nameof(HasManualPeerHint))]
+    private decimal _discoveryPort;
     [ObservableProperty] private string _downloadDirectory;
     [ObservableProperty] private string _lanKey;
     [ObservableProperty] private string _theme;
@@ -38,8 +43,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _showMessagePopups;
     [ObservableProperty] private bool _minimizeToTray;
     [ObservableProperty] private bool _checkForUpdates;
-    [ObservableProperty] private string _manualPeers;
-
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ManualPeerHint), nameof(HasManualPeerHint))]
+    private string _manualPeers;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasStatus))]
     private string _statusMessage = "";
@@ -47,6 +53,31 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _portsChanged;
 
     public bool HasStatus => !string.IsNullOrWhiteSpace(StatusMessage);
+
+    public bool HasManualPeerHint => ManualPeerHint.Length > 0;
+
+    public string ManualPeerHint => FirstPeerUsingTheMessagePort() is { } entry
+        ? $"{entry}: this should be the discovery port (default {DefaultPorts.Discovery}), " +
+          "not the message port. You can normally leave the port out."
+        : "";
+
+    private string? FirstPeerUsingTheMessagePort()
+    {
+        var hubPort = (int)HubPort;
+        var discoveryPort = (int)DiscoveryPort;
+        foreach (var line in ManualPeers.Split(['\r', '\n'],
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!UdpDiscoveryService.TryParseEndpoint(line, out var endpoint) || endpoint.Port == 0)
+                continue;
+            if (endpoint.Port == discoveryPort)
+                continue;
+            if (endpoint.Port == hubPort || endpoint.Port == DefaultPorts.Hub || endpoint.Port == DefaultPorts.LegacyHub)
+                return line;
+        }
+
+        return null;
+    }
 
     public async Task<bool> SaveAsync()
     {

@@ -4,10 +4,19 @@ namespace LanMessenger.Core;
 
 public sealed class AppSettings
 {
+    /// <summary>Settings file format written by this build.</summary>
+    public const int CurrentVersion = 2;
+
     public string UserName { get; set; } = Environment.UserName;
     public string GroupName { get; set; } = "LanMessenger";
-    public int HubPort { get; set; } = 2426;
-    public int DiscoveryPort { get; set; } = 2425;
+    public int HubPort { get; set; } = DefaultPorts.Hub;
+    public int DiscoveryPort { get; set; } = DefaultPorts.Discovery;
+
+    /// <summary>
+    /// Format of the file this object came from. Stays 0 when a file has no such field, which marks a
+    /// v1.0.0 file that still needs the port migration; do not initialize it to <see cref="CurrentVersion"/>.
+    /// </summary>
+    public int SettingsVersion { get; set; }
     public string? DownloadDirectory { get; set; }
     public string? LanKey { get; set; }
     public string Theme { get; set; } = "System";
@@ -24,6 +33,7 @@ public sealed class AppSettings
         GroupName = GroupName,
         HubPort = HubPort,
         DiscoveryPort = DiscoveryPort,
+        SettingsVersion = SettingsVersion,
         DownloadDirectory = DownloadDirectory,
         LanKey = LanKey,
         Theme = Theme,

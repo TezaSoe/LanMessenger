@@ -51,9 +51,9 @@ before they are reported as complete.
 | --- | --- |
 | Display name | The name peers see. |
 | Download folder | Where accepted files are saved. |
-| Hub port / discovery port | Defaults 2426/TCP and 2425/UDP. Both instances on one machine need different values. |
+| Hub port / discovery port | Defaults 24701/TCP and 24700/UDP. Both instances on one machine need different values. |
 | LAN key | Shared secret. When set, only peers that know it can connect and fetch files. |
-| Manual peers | Addresses to probe when broadcast is blocked. |
+| Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |
 

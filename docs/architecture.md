@@ -8,8 +8,8 @@ permission to use the local network.
 
 ```mermaid
 flowchart LR
-  A[LAN Messenger<br/>node A] -- UDP 2425 announce/reply --> B[LAN Messenger<br/>node B]
-  A -- HTTP/WebSocket 2426 SignalR hub --> B
+  A[LAN Messenger<br/>node A] -- UDP 24700 announce/reply --> B[LAN Messenger<br/>node B]
+  A -- HTTP/WebSocket 24701 SignalR hub --> B
   B -- HTTP GET /transfers/... --> A
   A --- DB[(SQLite:<br/>messages, transfers, outbox)]
   B --- DB2[(SQLite)]

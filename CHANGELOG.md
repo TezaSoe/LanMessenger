@@ -4,6 +4,25 @@ All notable changes to LAN Messenger are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Settings shows a hint under Manual peers when an entry gives the message (hub) port instead of
+  the discovery port; the hint never blocks Save and the entry is saved as typed.
+
+### Changed
+
+- **Default ports** — discovery moved from UDP 2425 to UDP 24700 and the hub from TCP 2426 to
+  TCP 24701, because other LAN software commonly uses port 2425.
+- Saved default ports are migrated automatically on first start: a stored port equal to the old
+  default moves to the new one (discovery and hub independently, and the same for manual peer
+  entries that name it). Custom ports are kept.
+- **Update all computers at the same time.** v1.1.0 and v1.0.0 do not see each other with default
+  settings; a mixed network needs every machine on the same version.
+- If you opened the old ports by hand in a firewall or router, open `24700/udp` and `24701/tcp`
+  instead.
+
 ## [1.0.0] - 2026-12-13
 
 First public release. The version comes from `VERSION` at the repository root.

@@ -42,9 +42,17 @@ The first launch asks for your display name; everything else has a working defau
 must be on the same subnet for discovery. If broadcast is blocked, add the peer's address by hand in
 *Settings → Manual peers*.
 
+## Upgrading from v1.0.0
+
+v1.1.0 moved the default ports: discovery is now 24700/UDP and the hub 24701/TCP. v1.1.0 and
+v1.0.0 do not see each other with default settings, so update all computers at the same time.
+
+If you opened the old ports by hand in a firewall or router, open 24700/UDP and 24701/TCP instead.
+Saved default ports are migrated automatically on first start; custom ports are kept.
+
 ## What it does
 
-- **Peers appear by themselves.** UDP announce/reply on port 2425 with a heartbeat and expiry.
+- **Peers appear by themselves.** UDP announce/reply on port 24700 with a heartbeat and expiry.
 - **Messaging** with delivery states Sent → Delivered → Read, an offline outbox that retries, a
   per-message Retry, unread badges and a popup for new messages.
 - **Files and folders in the conversation**, with progress, cancel and resume, SHA-256
@@ -59,7 +67,7 @@ must be on the same subnet for discovery. If broadcast is blocked, add the peer'
 - **No encryption in transit.** Messages and files travel as plain HTTP/WebSocket on your LAN. Use
   it only on a network you trust; set a **LAN key** in Settings so only machines that know it can
   talk to this one.
-- Ports: 2425/UDP for discovery, 2426/TCP for the hub by default (both configurable), plus one
+- Ports: 24700/UDP for discovery, 24701/TCP for the hub by default (both configurable), plus one
   temporary port per outgoing file transfer. See [docs/network-and-security.md](docs/network-and-security.md).
 - The app can only reach peers on the same network. It never routes LAN traffic through a proxy.
 
@@ -69,7 +77,7 @@ must be on the same subnet for discovery. If broadcast is blocked, add the peer'
 
 macOS asks for permission before an app may use the local network. Discovery (UDP) keeps working
 while TCP connections to peers are blocked, so the failure looks like a dead network:
-`HttpRequestException: No route to host (192.168.1.18:2426)` even though `nc 192.168.1.18 2426`
+`HttpRequestException: No route to host (192.168.1.18:24701)` even though `nc 192.168.1.18 24701`
 from Terminal succeeds. The app reports this on the failed message, in the status bar and in the
 transfer error:
 
