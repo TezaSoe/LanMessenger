@@ -56,16 +56,23 @@ are shown; **Cancel** appears while the receiver is connecting or downloading. T
 card then reads "Cancelled by the sender". A receiver cancel shows "Cancelled" locally and
 "Cancelled by the receiver" on the sender. An offer that is still waiting for an answer has only
 **Accept** and **Reject**; the receiver cannot cancel it. A cancelled or failed download can be **Resumed** from the card — unless the sender
-pulled the offer back, it was declined, or the offer is older than 30 minutes. Accepting an offer that
+pulled the offer back, it was declined, or the offer is older than 24 hours. Accepting an offer that
 has lapsed, or whose sender is offline, keeps the offer on screen instead of turning it into a
 failure: the card says "Expired", "No longer available" or "Sender is offline" and no action button
 is shown. Every final state is saved, so the same label is shown after a restart, and a later stale
-update cannot change it. Received files are verified with SHA-256 before they are reported as
+update cannot change it. Offers survive a restart: an unanswered offer can still be accepted or
+rejected afterwards, a download that was interrupted comes back as "Failed — Interrupted by a
+restart" with **Resume**, and an open offer the sender can still serve stays on its card. The
+lifetime is not extended by a restart; an offer whose 24 hours passed while the app was closed is
+"Expired" at startup. Received files are verified with SHA-256 before they are reported as
 complete.
 
-After a restart, a card that was still waiting for an answer reads "Expired" with the note that it
-was closed by a restart; one that was connecting or downloading when the app closed reads
-"Interrupted" (incoming) or "Result unknown" (outgoing). These cards have no action buttons; the
+A restored offer keeps the buttons it had. After a restart, a card that was still waiting for an
+answer shows **Accept** and **Reject**, and accepting it downloads the file as usual, until its 24
+hours are gone; an offer the sender made still shows **Offered** and **Cancel**. Only a card the app
+cannot restore — saved by version 1.0.0, or without the file information an offer needs — reads
+"No longer available" if it was waiting for an answer, and "Interrupted" (incoming) or "Result
+unknown" (outgoing) if it was connecting or downloading. Those cards have no action buttons; the
 sender can offer the file again from the message it was attached to.
 
 - If a file of the same name exists, the receiver can **Keep both**; the new file is renamed

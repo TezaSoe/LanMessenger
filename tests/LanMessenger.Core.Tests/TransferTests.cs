@@ -1,7 +1,10 @@
 using System.Net;
 using System.Security.Cryptography;
 using LanMessenger.Core.Hubs;
+using LanMessenger.Core.Storage;
 using LanMessenger.Core.Transfers;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace LanMessenger.Core.Tests;
@@ -1134,7 +1137,7 @@ public class TransferTests
     }
 
     [Fact]
-    public async Task An_offer_left_over_by_a_restart_is_no_longer_available_when_accepted()
+    public async Task An_offer_left_over_by_a_restart_is_answerable_again()
     {
         var (cluster, a, b) = await PairAsync();
         await using var _ = cluster;
@@ -1146,12 +1149,17 @@ public class TransferTests
         await b.DisposeAsync();
 
         var reopened = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(),
-            TestCluster.NextDiscoveryPort(), dataDir: bobDirectory);
+            TestCluster.NextDiscoveryPort(), [a], dataDir: bobDirectory);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.Peers.Find(a.Self.NodeId) is not null),
+            "the restarted node must find the sender again");
         var saved = Assert.Single(await reopened.GetTransfersAsync(a.Self.NodeId));
-        Assert.True(TransferStates.IsClosed(TransferStates.AfterRestart(saved.State, isIncoming: true)));
+        // The offer was saved with its files, so the restart restores it answerable instead of
+        // closing the card: Accept starts the download and both sides end at "completed".
+        Assert.False(TransferStates.IsClosed(saved.State));
 
-        Assert.Equal(TransferStartOutcome.OfferGone, await reopened.Transfers.AcceptAsync(offer.TransferId));
-        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, TransferStates.Gone);
+        Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.AcceptAsync(offer.TransferId));
+        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, "completed");
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, "completed");
     }
 
     [Fact]
@@ -1405,6 +1413,414 @@ public class TransferTests
         Assert.DoesNotContain(cluster.Root, body);
         Assert.DoesNotContain("secret-folder", body);
         Assert.Empty(body);
+    }
+
+    [Fact]
+    public async Task A_finished_file_is_reported_as_downloading_and_completed_arrives_once_at_the_end()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "one.txt");
+        var second = Path.Combine(cluster.Root, "src", "two.txt");
+        var third = Path.Combine(cluster.Root, "src", "three.txt");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(second, 2048);
+        await CreateFileAsync(third, 4096);
+        var offer = await OfferAsync(a, b, first, second, third);
+
+        var reports = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
+        a.Transfers.ProgressChanged += (_, progress) =>
+        {
+            if (progress.TransferId == offer.TransferId)
+                reports.Enqueue(progress);
+        };
+
+        var done = await FinishAsync(b, offer);
+        Assert.Equal(TransferStates.Completed, done.State);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reports.Any(r =>
+            r.State == TransferStates.Completed && r.FileName == offer.Title)));
+
+        var all = reports.ToArray();
+        // One report per file carries the file name; none of them may claim the whole transfer is
+        // done, or the sender closes the card after the first file and drops everything after it.
+        Assert.DoesNotContain(all, r => r.State == TransferStates.Completed && r.FileName != offer.Title);
+        Assert.Single(all, r => r.State == TransferStates.Completed);
+        Assert.Equal(TransferStates.Completed, all[^1].State);
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, TransferStates.Completed);
+    }
+
+    [Fact]
+    public async Task A_failure_in_a_later_file_reaches_the_sender()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "first.txt");
+        var second = Path.Combine(cluster.Root, "src", "second.txt");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(second, 2048);
+        var offer = await OfferAsync(a, b, first, second);
+        // The second source disappears between the offer and the download.
+        File.Delete(second);
+
+        var result = await FinishAsync(b, offer);
+
+        Assert.Equal(TransferStates.Failed, result.State);
+        Assert.Contains("deleted", result.Error);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, TransferStates.Failed);
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, TransferStates.Failed);
+    }
+
+    [Fact]
+    public async Task The_sender_stores_the_source_write_time_in_unix_milliseconds()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "stamped.txt");
+        await CreateFileAsync(source, 512);
+        var offer = await OfferAsync(a, b, source);
+
+        using var store = new NodeStore(a);
+        var entry = Assert.Single(await store.FilesAsync(offer.TransferId));
+        // Whole seconds are the rule for the write time (filesystems disagree below them), but the
+        // column is Unix milliseconds, not clock ticks.
+        var expected = new DateTimeOffset(File.GetLastWriteTimeUtc(source)).ToUnixTimeMilliseconds() / 1000 * 1000;
+
+        Assert.Equal(expected, entry.LastWriteUnixMs);
+        Assert.InRange(entry.LastWriteUnixMs!.Value, 1_500_000_000_000, 3_000_000_000_000);
+    }
+
+    [Fact]
+    public async Task The_first_file_of_a_multi_file_transfer_leaves_the_receiver_downloading_with_tokens()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "part1.txt");
+        var middle = Path.Combine(cluster.Root, "src", "part2.txt");
+        var last = Path.Combine(cluster.Root, "src", "part3.txt");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(middle, 64 * 1024 * 1024);
+        await CreateFileAsync(last, 1024);
+        var offer = await OfferAsync(a, b, first, middle, last);
+
+        var transferId = offer.TransferId;
+        var firstFileDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The end of the first file shows up as the next file starting ("downloading"). The broken
+        // order reported the file itself as "completed", which closed the card and dropped tokens.
+        b.Transfers.ProgressChanged += (_, progress) =>
+        {
+            if (progress.TransferId != transferId)
+                return;
+            if ((progress.FileName == "part2.txt" && progress.State == TransferStates.Downloading) ||
+                (progress.FileName == "part1.txt" && progress.State == TransferStates.Completed))
+                firstFileDone.TrySetResult();
+        };
+
+        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(transferId));
+        await firstFileDone.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        using var store = new NodeStore(b);
+        var row = (await store.Store.GetAsync(transferId))!;
+        Assert.Equal(TransferStates.Downloading, row.State);
+        Assert.All(await store.FilesAsync(transferId), f => Assert.NotNull(f.AccessToken));
+    }
+
+    [Fact]
+    public async Task A_multi_file_transfer_interrupted_by_a_receiver_restart_resumes()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "part1.txt");
+        var second = Path.Combine(cluster.Root, "src", "part2.txt");
+        var third = Path.Combine(cluster.Root, "src", "part3.txt");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(second, 2048);
+        await CreateFileAsync(third, 4096);
+        var offer = await OfferAsync(a, b, first, second, third);
+
+        // A hard kill leaves the receiver's row at "downloading" with the first file finished; a
+        // clean stop would report a cancel, so the row is written the way a crash leaves it.
+        var bobDirectory = b.Options.DataDirectory;
+        await b.DisposeAsync();
+        using var store = new NodeStore(b, bobDirectory);
+        var row = (await store.Store.GetAsync(offer.TransferId))!;
+        row.State = TransferStates.Downloading;
+        row.BytesTransferred = 1024;
+        await store.Store.SaveAsync(row);
+
+        var reopened = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            peers: [a], dataDir: bobDirectory);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        var restored = (await store.Store.GetAsync(offer.TransferId))!;
+        Assert.Equal(TransferStates.Failed, restored.State);
+        Assert.Equal("Interrupted by a restart", restored.Error);
+        // The tokens must survive: without them the resumed download is refused after a restart.
+        Assert.All(await store.FilesAsync(offer.TransferId), f => Assert.NotNull(f.AccessToken));
+
+        Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.ResumeAsync(offer.TransferId));
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            reopened.GetTransfersAsync(a.Self.NodeId).Result.Single().State == TransferStates.Completed, 15000));
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Completed);
+        foreach (var name in new[] { "part1.txt", "part2.txt", "part3.txt" })
+            Assert.True(Directory.EnumerateFiles(reopened.Options.DownloadDirectory, name,
+                SearchOption.AllDirectories).Any(), name);
+    }
+
+    /// <summary>The node's own database, read and written the way a restart does.</summary>
+    private sealed class NodeStore : IDisposable
+    {
+        private readonly Microsoft.EntityFrameworkCore.IDbContextFactory<MessengerDbContext> _factory;
+
+        public NodeStore(Hosting.MessengerNode node, string? dataDirectory = null)
+        {
+            var path = Path.Combine(dataDirectory ?? node.Options.DataDirectory, LocalStoreNotice.FileName);
+            var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<MessengerDbContext>()
+                .UseSqlite($"Data Source={path}").Options;
+            _factory = new Factory(options);
+            Store = new EfTransferStore(_factory);
+        }
+
+        public EfTransferStore Store { get; }
+
+        public async Task<TransferFileRecord[]> FilesAsync(Guid transferId)
+        {
+            await using var db = await _factory.CreateDbContextAsync();
+            return await db.Files.AsNoTracking().Where(f => f.TransferId == transferId)
+                .OrderBy(f => f.Position).ToArrayAsync();
+        }
+
+        public void Dispose() => SqliteConnection.ClearAllPools();
+
+        private sealed class Factory(Microsoft.EntityFrameworkCore.DbContextOptions<MessengerDbContext> options)
+            : Microsoft.EntityFrameworkCore.IDbContextFactory<MessengerDbContext>
+        {
+            public MessengerDbContext CreateDbContext() => new(options);
+            public Task<MessengerDbContext> CreateDbContextAsync(CancellationToken ct = default) =>
+                Task.FromResult(CreateDbContext());
+        }
+    }
+
+    /// <summary>Stops a node the way closing the app does and opens it again over the same data folder.</summary>
+    private static async Task<Hosting.MessengerNode> RestartAsync(TestCluster cluster, Hosting.MessengerNode node,
+        string name, Hosting.MessengerNode peer)
+    {
+        var dataDirectory = node.Options.DataDirectory;
+        await node.DisposeAsync();
+        var reopened = await cluster.AddNodeAsync(name, TestCluster.NextHubPort(),
+            TestCluster.NextDiscoveryPort(), [peer], dataDir: dataDirectory);
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+                peer.Peers.Find(reopened.Self.NodeId)?.HubPort == reopened.Options.HubPort),
+            "the other side must find the restarted node at its new port");
+        return reopened;
+    }
+
+    [Fact]
+    public async Task A_restarted_sender_still_finishes_a_one_file_transfer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "one.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var reopened = await RestartAsync(cluster, a, "Alice", b);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        var done = await FinishAsync(b, offer);
+
+        Assert.Equal(TransferStates.Completed, done.State);
+        await AssertStoredStateAsync(reopened, b.Self.NodeId, offer.TransferId, TransferStates.Completed);
+        Assert.Equal(await File.ReadAllBytesAsync(source),
+            await File.ReadAllBytesAsync(Destination(b, "Alice", "one.txt")));
+    }
+
+    [Fact]
+    public async Task A_restarted_receiver_still_finishes_a_multi_file_transfer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "a.txt");
+        var second = Path.Combine(cluster.Root, "src", "b.txt");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(second, 2048);
+        var offer = await OfferAsync(a, b, first, second);
+
+        var reopened = await RestartAsync(cluster, b, "Bob", a);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        var done = await FinishAsync(reopened, offer);
+
+        Assert.Equal(TransferStates.Completed, done.State);
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Completed);
+        Assert.True(File.Exists(Destination(reopened, "Alice", "a.txt")));
+        Assert.True(File.Exists(Destination(reopened, "Alice", "b.txt")));
+    }
+
+    [Fact]
+    public async Task Both_restarted_sides_still_finish_a_folder_transfer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var folder = Path.Combine(cluster.Root, "src", "bundle");
+        await CreateFileAsync(Path.Combine(folder, "one.txt"), 512);
+        await CreateFileAsync(Path.Combine(folder, "deep", "two.txt"), 1024);
+        var offer = await OfferAsync(a, b, folder);
+
+        var aliceDirectory = a.Options.DataDirectory;
+        var bobDirectory = b.Options.DataDirectory;
+        await a.DisposeAsync();
+        await b.DisposeAsync();
+        var reopenedAlice = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(),
+            TestCluster.NextDiscoveryPort(), [], dataDir: aliceDirectory);
+        var reopenedBob = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(),
+            TestCluster.NextDiscoveryPort(), [reopenedAlice], dataDir: bobDirectory);
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            reopenedBob.Peers.Find(reopenedAlice.Self.NodeId)?.HubPort == reopenedAlice.Options.HubPort));
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            reopenedAlice.IsTransferHeld(offer.TransferId) && reopenedBob.IsTransferHeld(offer.TransferId)));
+
+        var done = await FinishAsync(reopenedBob, offer);
+
+        Assert.Equal(TransferStates.Completed, done.State);
+        await AssertStoredStateAsync(reopenedAlice, reopenedBob.Self.NodeId, offer.TransferId, TransferStates.Completed);
+        Assert.True(Directory.EnumerateFiles(reopenedBob.Options.DownloadDirectory, "two.txt",
+            SearchOption.AllDirectories).Any());
+    }
+
+    [Fact]
+    public async Task A_restarted_receiver_can_still_reject_an_offer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "take-or-leave.txt");
+        await CreateFileAsync(source, 512);
+        var offer = await OfferAsync(a, b, source);
+
+        var reopened = await RestartAsync(cluster, b, "Bob", a);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        await reopened.Transfers.RejectAsync(offer.TransferId);
+
+        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, TransferStates.Declined);
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Declined);
+    }
+
+    [Fact]
+    public async Task A_restarted_sender_can_still_cancel_an_offer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "withdrawn.txt");
+        await CreateFileAsync(source, 512);
+        var offer = await OfferAsync(a, b, source);
+
+        var reopened = await RestartAsync(cluster, a, "Alice", b);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        await reopened.Transfers.CancelOutgoingAsync(offer.TransferId);
+
+        await AssertStoredStateAsync(reopened, b.Self.NodeId, offer.TransferId, TransferStates.Cancelled);
+        await AssertStoredStateAsync(b, reopened.Self.NodeId, offer.TransferId, TransferStates.CancelledBySender);
+    }
+
+    [Fact]
+    public async Task A_transfer_resumes_after_the_sender_restarted()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var first = Path.Combine(cluster.Root, "src", "sent1.txt");
+        var second = Path.Combine(cluster.Root, "src", "sent2.bin");
+        await CreateFileAsync(first, 1024);
+        await CreateFileAsync(second, 256 * 1024);
+        var offer = await OfferAsync(a, b, first, second);
+        // The second source vanishes during the transfer, so it fails on both sides.
+        var bytes = await File.ReadAllBytesAsync(second);
+        var writtenTicks = new FileInfo(second).LastWriteTimeUtc.Ticks;
+        writtenTicks -= writtenTicks % TimeSpan.TicksPerSecond;
+        File.Delete(second);
+
+        var failed = await FinishAsync(b, offer);
+        Assert.Equal(TransferStates.Failed, failed.State);
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, TransferStates.Failed);
+
+        var reopened = await RestartAsync(cluster, a, "Alice", b);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+        // The file came back exactly as it was offered: same bytes, same whole-second write time.
+        await File.WriteAllBytesAsync(second, bytes);
+        File.SetLastWriteTimeUtc(second, new DateTime(writtenTicks, DateTimeKind.Utc));
+
+        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.ResumeAsync(offer.TransferId));
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await b.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Completed, 20000));
+        await AssertStoredStateAsync(reopened, b.Self.NodeId, offer.TransferId, TransferStates.Completed);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(Destination(b, "Alice", "sent2.bin")));
+    }
+
+    [Theory]
+    [InlineData(SourceFileProblem.Deleted)]
+    [InlineData(SourceFileProblem.Changed)]
+    public async Task A_source_that_changed_while_the_sender_was_closed_is_reported(SourceFileProblem problem)
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "while-closed.txt");
+        await CreateFileAsync(source, 4096);
+        var offer = await OfferAsync(a, b, source);
+
+        var reopened = await RestartAsync(cluster, a, "Alice", b);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+        if (problem == SourceFileProblem.Deleted)
+            File.Delete(source);
+        else
+            await File.AppendAllTextAsync(source, "more");
+
+        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
+        var expected = SourceFileProblems.Describe(problem);
+        var senderSaw = WaitForErrorAsync(reopened, offer.TransferId, expected);
+        var receiverSaw = await FinishAsync(b, offer);
+
+        Assert.Equal(TransferStates.Failed, receiverSaw.State);
+        Assert.Equal(expected, receiverSaw.Error);
+        Assert.Equal(expected, await senderSaw);
+    }
+
+    [Fact]
+    public async Task Another_peer_cannot_answer_cancel_or_download_a_restored_offer()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "not-yours.txt");
+        await CreateFileAsync(source, 1024);
+        var offer = await OfferAsync(a, b, source);
+
+        var reopened = await RestartAsync(cluster, b, "Bob", a);
+        Assert.True(await TestCluster.WaitUntilAsync(() => reopened.IsTransferHeld(offer.TransferId)));
+
+        var stranger = Guid.NewGuid().ToString("N");
+        a.Events.RaiseAnswer(new FileOfferResponse(offer.TransferId, stranger, Accepted: true));
+        a.Events.RaiseTransferCancelled(offer.TransferId, stranger);
+        a.Events.RaiseTransferStatus(new TransferStatus
+        {
+            TransferId = offer.TransferId,
+            FromNodeId = stranger,
+            State = TransferStates.Completed,
+            FileName = offer.Title
+        });
+        await Task.Delay(300);
+
+        await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Offered);
+        await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, TransferStates.Offered);
+
+        var entry = offer.Files.Single();
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var sig = Uri.EscapeDataString(a.Authenticator.BuildDownloadSignature(stranger, ts));
+        // Without the access token the file is not served to anyone, restored offer or not.
+        var url = $"http://127.0.0.1:{a.Options.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
+                  $"?token=wrong-token&nodeId={stranger}&ts={ts}&sig={sig}";
+        using var http = new HttpClient();
+        using var response = await http.GetAsync(url);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Fact]

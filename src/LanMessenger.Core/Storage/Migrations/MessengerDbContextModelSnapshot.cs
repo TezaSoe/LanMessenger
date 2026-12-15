@@ -62,6 +62,55 @@ namespace LanMessenger.Core.Storage.Migrations
                     b.ToTable("Messages", (string)null);
                 });
 
+            modelBuilder.Entity("LanMessenger.Core.Storage.TransferFileRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AccessToken")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FileId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsCompleted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LastWriteUnixMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LocalPath")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("TransferId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TransferId");
+
+                    b.ToTable("TransferFiles", (string)null);
+                });
+
             modelBuilder.Entity("LanMessenger.Core.Storage.TransferRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -82,6 +131,12 @@ namespace LanMessenger.Core.Storage.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("OfferExpiresUnixMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("OfferLifetimeSeconds")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("PeerName")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -90,6 +145,9 @@ namespace LanMessenger.Core.Storage.Migrations
                     b.Property<string>("PeerNodeId")
                         .IsRequired()
                         .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReceiveFolder")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SavedPath")
@@ -115,6 +173,20 @@ namespace LanMessenger.Core.Storage.Migrations
                     b.HasIndex("PeerNodeId", "TimestampUnixMs");
 
                     b.ToTable("Transfers", (string)null);
+                });
+
+            modelBuilder.Entity("LanMessenger.Core.Storage.TransferFileRecord", b =>
+                {
+                    b.HasOne("LanMessenger.Core.Storage.TransferRecord", null)
+                        .WithMany("Files")
+                        .HasForeignKey("TransferId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("LanMessenger.Core.Storage.TransferRecord", b =>
+                {
+                    b.Navigation("Files");
                 });
 #pragma warning restore 612, 618
         }
