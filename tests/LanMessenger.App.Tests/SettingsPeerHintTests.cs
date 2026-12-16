@@ -156,6 +156,25 @@ public class SettingsPeerHintTests
         window.Close();
     }
 
+    [Fact]
+    public async Task The_offer_lifetime_setting_offers_every_choice_and_saves_hours()
+    {
+        var settings = new AppSettings { UserName = "Ada" };
+        var chat = new HintChat(settings);
+        var viewModel = new SettingsViewModel(chat, settings);
+
+        Assert.Equal(["1 hour", "24 hours", "7 days", "No limit"], viewModel.OfferLifetimeOptions);
+        Assert.Equal("24 hours", viewModel.OfferLifetime);
+
+        foreach (var (label, hours) in new[] { ("1 hour", 1), ("24 hours", 24), ("7 days", 168), ("No limit", 0) })
+        {
+            viewModel.OfferLifetime = label;
+            Assert.True(await viewModel.SaveAsync());
+            Assert.Equal(hours, chat.Saved!.OfferLifetimeHours);
+            Assert.Equal(hours, chat.Saved.Clone().OfferLifetimeHours);
+        }
+    }
+
     private static SettingsViewModel CreateViewModel(string manualPeers)
     {
         var settings = new AppSettings { UserName = "Ada" };
@@ -197,6 +216,8 @@ public class SettingsPeerHintTests
 
         public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
             CancellationToken ct = default) => Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+
+        public bool IsTransferHeld(Guid transferId) => false;
 
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);

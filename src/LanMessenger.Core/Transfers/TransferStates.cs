@@ -40,6 +40,8 @@ public static class TransferStates
     public const string CancelledBySender = "cancelledBySender";
     /// <summary>Something went wrong; the receiver may resume, the sender may send it again.</summary>
     public const string Failed = "failed";
+    /// <summary>The offer never reached the peer; the sender can retry it with the same id.</summary>
+    public const string Undelivered = "undelivered";
     /// <summary>Nobody answered within the offer lifetime; final on both sides.</summary>
     public const string Expired = "expired";
     /// <summary>The offer no longer exists where it was held ("No longer available").</summary>

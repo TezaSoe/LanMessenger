@@ -20,6 +20,12 @@ public sealed record FileOfferDto
     public DateTimeOffset ExpiresUtc { get; init; }
 
     /// <summary>
+    /// How long an unanswered offer stays open in seconds: 0 = no limit, missing = an older peer
+    /// whose ExpiresUtc is used as before.
+    /// </summary>
+    public long? LifetimeSeconds { get; init; }
+
+    /// <summary>
     /// When the sender composed the offer, to the millisecond. It orders the card against the
     /// sender's text; missing from an older peer, the receiver then uses the receive time.
     /// </summary>

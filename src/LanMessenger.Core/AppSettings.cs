@@ -23,6 +23,8 @@ public sealed class AppSettings
     public bool EnableBroadcast { get; set; } = true;
     public bool ShowMessagePopups { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
+    /// <summary>Hours an unanswered offer stays open; 0 means no limit.</summary>
+    public int OfferLifetimeHours { get; set; } = 24;
     public bool CheckForUpdates { get; set; } = true;
     public DateTimeOffset? LastUpdateCheckUtc { get; set; }
     public List<string> ManualPeers { get; set; } = [];
@@ -40,6 +42,7 @@ public sealed class AppSettings
         EnableBroadcast = EnableBroadcast,
         ShowMessagePopups = ShowMessagePopups,
         MinimizeToTray = MinimizeToTray,
+        OfferLifetimeHours = OfferLifetimeHours,
         CheckForUpdates = CheckForUpdates,
         LastUpdateCheckUtc = LastUpdateCheckUtc,
         ManualPeers = [.. ManualPeers]

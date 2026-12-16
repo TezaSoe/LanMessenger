@@ -155,11 +155,26 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         if (LocalStoreNotice.DescribeIfLegacyPresent(options.DataDirectory) is { } legacyNotice)
             app.Logger.LogInformation("{LegacyStoreNotice}", legacyNotice);
 
-        await using (var db = await app.Services.GetRequiredService<IDbContextFactory<MessengerDbContext>>()
-                         .CreateDbContextAsync(ct).ConfigureAwait(false))
+        var factory = app.Services.GetRequiredService<IDbContextFactory<MessengerDbContext>>();
+
+        // A migration that adds tables or columns is the one step that could make an old build fail
+        // on its own database, so a copy is taken first — with SQLite's own VACUUM INTO, which gives
+        // a consistent snapshot. An empty database (first start) has nothing to lose.
+        if (await DatabaseBackups.BackUpBeforeMigrationAsync(factory, options.DataDirectory,
+                DatabaseBackups.BackupBeforePersistTransferOffers, ct).ConfigureAwait(false) is { } backupProblem)
+            app.Logger.LogWarning("Backup before the PersistTransferOffers migration failed: {Reason}", backupProblem);
+
+        await using (var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false))
         {
             await db.Database.MigrateAsync(ct).ConfigureAwait(false);
         }
+
+        // Open offers go back into memory before the web host starts, so no request or answer from a
+        // peer can arrive at a hub that does not yet know the transfer.
+        var transferStore = app.Services.GetService<ITransferStore>();
+        if (transferStore is not null)
+            await app.Services.GetRequiredService<FileTransferService>()
+                .RestoreAsync(transferStore, ct).ConfigureAwait(false);
 
         app.MapHub<MessengerHub>("/hub");
         app.MapGet("/health", () => Results.Json(new { nodeId = identity.NodeId, name = options.UserName }));
@@ -214,6 +229,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
             return [];
         return await _transferStore.GetForPeerAsync(peerNodeId, ct: ct).ConfigureAwait(false);
     }
+
+    /// <summary>Whether the transfer service holds the transfer in memory this session.</summary>
+    public bool IsTransferHeld(Guid transferId) => Transfers.IsHeld(transferId);
 
     /// <summary>Persisted transfers inside a UTC range, oldest first (the date-range filter).</summary>
     public async Task<IReadOnlyList<TransferRecord>> GetTransferRangeAsync(string peerNodeId, DateTimeOffset fromUtc,
@@ -285,6 +303,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.CancelOutgoingAsync(transferId, ct);
 
+    public async Task<bool> RetryFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
+        await Transfers.RetryOfferAsync(transferId, ct).ConfigureAwait(false) is not null;
+
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
     {
         await SettingsStore.SaveAsync(settings, ct).ConfigureAwait(false);
@@ -294,6 +315,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Options.DownloadDirectory = settings.DownloadDirectory ?? Options.DownloadDirectory;
         Options.ShowMessagePopups = settings.ShowMessagePopups;
         Options.MinimizeToTray = settings.MinimizeToTray;
+        Options.OfferLifetime = settings.OfferLifetimeHours <= 0
+            ? Timeout.InfiniteTimeSpan
+            : TimeSpan.FromHours(settings.OfferLifetimeHours);
     }
 
     public async Task StopAsync()

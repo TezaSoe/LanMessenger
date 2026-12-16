@@ -27,11 +27,13 @@ public partial class SettingsViewModel : ObservableObject
         _enableBroadcast = settings.EnableBroadcast;
         _showMessagePopups = settings.ShowMessagePopups;
         _minimizeToTray = settings.MinimizeToTray;
+        _offerLifetime = OfferLifetimeLabel(settings.OfferLifetimeHours);
         _checkForUpdates = settings.CheckForUpdates;
         _manualPeers = string.Join(Environment.NewLine, settings.ManualPeers);
     }
 
     public IReadOnlyList<string> Themes { get; } = ["System", "Light", "Dark"];
+    public IReadOnlyList<string> OfferLifetimeOptions { get; } = ["1 hour", "24 hours", "7 days", "No limit"];
 
     [ObservableProperty] private string _userName;
     [ObservableProperty] private string _groupName;
@@ -47,6 +49,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableBroadcast;
     [ObservableProperty] private bool _showMessagePopups;
     [ObservableProperty] private bool _minimizeToTray;
+    [ObservableProperty] private string _offerLifetime;
     [ObservableProperty] private bool _checkForUpdates;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ManualPeerHint), nameof(HasManualPeerHint))]
@@ -174,6 +177,7 @@ public partial class SettingsViewModel : ObservableObject
         updated.EnableBroadcast = EnableBroadcast;
         updated.ShowMessagePopups = ShowMessagePopups;
         updated.MinimizeToTray = MinimizeToTray;
+        updated.OfferLifetimeHours = OfferLifetimeHoursFor(OfferLifetime);
         updated.CheckForUpdates = CheckForUpdates;
         updated.ManualPeers = ManualPeers
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -193,6 +197,23 @@ public partial class SettingsViewModel : ObservableObject
             : "Saved.";
         return true;
     }
+
+    private static string OfferLifetimeLabel(int hours) => hours switch
+    {
+        1 => "1 hour",
+        24 => "24 hours",
+        168 => "7 days",
+        <= 0 => "No limit",
+        _ => $"{hours} hours"
+    };
+
+    private static int OfferLifetimeHoursFor(string label) => label switch
+    {
+        "1 hour" => 1,
+        "7 days" => 168,
+        "No limit" => 0,
+        _ => 24
+    };
 
     private bool Fail(string message)
     {

@@ -55,9 +55,10 @@ internal sealed class StubChatService : IChatService
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ChatMessage>>(_history.Where(m => m.PeerNodeId == peerNodeId).ToList());
 
-    public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId,
-        CancellationToken ct = default) =>
+    public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<TransferRecord>>([]);
+
+    public bool IsTransferHeld(Guid transferId) => false;
 
     public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
     public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);

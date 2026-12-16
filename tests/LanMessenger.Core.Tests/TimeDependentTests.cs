@@ -124,6 +124,89 @@ public class TimeDependentTests
     }
 
     [Fact]
+    public async Task Offer_lifetime_is_counted_from_the_receivers_own_clock()
+    {
+        await using var cluster = new TestCluster();
+        var senderClock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero));
+        var receiverClock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero));
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: senderClock, heartbeatInterval: TimeSpan.FromHours(1));
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: receiverClock, heartbeatInterval: TimeSpan.FromHours(1));
+        Assert.True(await TestCluster.WaitUntilAsync(() => b.Peers.Find(a.Self.NodeId) is not null));
+        a.Options.OfferLifetime = TimeSpan.FromHours(1);
+
+        var source = Path.Combine(cluster.Root, "src", "clock-skew.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        await File.WriteAllTextAsync(source, "counted locally");
+        var offers = new ConcurrentQueue<FileOfferDto>();
+        b.Transfers.OfferReceived += (_, offer) => offers.Enqueue(offer);
+        await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
+        Assert.True(await TestCluster.WaitUntilAsync(() => !offers.IsEmpty));
+        var offer = offers.Single();
+        Assert.Equal(3600, offer.LifetimeSeconds);
+
+        // The sender clock is a day ahead, but the receiver counts one hour from when it received it.
+        receiverClock.Advance(TimeSpan.FromMinutes(61));
+        b.Peers.Upsert(new PeerInfo
+        {
+            NodeId = a.Self.NodeId,
+            UserName = "Alice",
+            HostName = "box",
+            HubPort = a.Options.HubPort,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = receiverClock.GetUtcNow()
+        });
+        Assert.True(await TestCluster.WaitUntilAsync(async () =>
+            (await b.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault(r => r.Id == offer.TransferId)?.State == TransferStates.Expired));
+        Assert.Equal(TransferStartOutcome.OfferGone, await b.Transfers.AcceptAsync(offer.TransferId));
+    }
+
+    [Fact]
+    public async Task No_limit_keeps_an_offer_open_forever()
+    {
+        await using var cluster = new TestCluster();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero));
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
+        Assert.True(await TestCluster.WaitUntilAsync(() => b.Peers.Find(a.Self.NodeId) is not null));
+        a.Options.OfferLifetime = Timeout.InfiniteTimeSpan;
+
+        var source = Path.Combine(cluster.Root, "src", "forever.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        await File.WriteAllTextAsync(source, "never expires");
+        var offers = new ConcurrentQueue<FileOfferDto>();
+        b.Transfers.OfferReceived += (_, offer) => offers.Enqueue(offer);
+        await a.Transfers.SendFilesAsync(a.Peers.Find(b.Self.NodeId)!, [source]);
+        Assert.True(await TestCluster.WaitUntilAsync(() => !offers.IsEmpty));
+        var offer = offers.Single();
+        Assert.Equal(0, offer.LifetimeSeconds);
+
+        clock.Advance(TimeSpan.FromHours(25));
+        b.Peers.Upsert(new PeerInfo
+        {
+            NodeId = a.Self.NodeId,
+            UserName = "Alice",
+            HostName = "box",
+            HubPort = a.Options.HubPort,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = clock.GetUtcNow()
+        });
+        a.Peers.Upsert(new PeerInfo
+        {
+            NodeId = b.Self.NodeId,
+            UserName = "Bob",
+            HostName = "box",
+            HubPort = b.Options.HubPort,
+            Addresses = ["127.0.0.1"],
+            LastSeenUtc = clock.GetUtcNow()
+        });
+        Assert.Equal(TransferStartOutcome.Started, await b.Transfers.AcceptAsync(offer.TransferId));
+    }
+
+    [Fact]
     public async Task A_lapsed_offer_is_saved_as_expired_on_both_sides_without_an_error()
     {
         await using var cluster = new TestCluster();

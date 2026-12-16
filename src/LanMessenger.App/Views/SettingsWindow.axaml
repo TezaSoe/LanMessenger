@@ -74,6 +74,11 @@
                      IsVisible="{Binding HasStartupError}"
                      TextWrapping="Wrap" FontSize="11"/>
         </StackPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="Cancel unanswered file offers after"/>
+          <ComboBox x:Name="OfferLifetimeBox" ItemsSource="{Binding OfferLifetimeOptions}"
+                    SelectedItem="{Binding OfferLifetime}" Width="180" HorizontalAlignment="Left"/>
+        </StackPanel>
         <CheckBox Content="Check for updates automatically (at most once a day)"
                   IsChecked="{Binding CheckForUpdates}"/>
 

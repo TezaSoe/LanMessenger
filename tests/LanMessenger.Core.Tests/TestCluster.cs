@@ -69,6 +69,8 @@ public sealed class TestCluster : IAsyncDisposable
             EnableBroadcast = false,
             HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(150),
             PeerTimeout = TimeSpan.FromSeconds(2),
+            // A busy CI machine can need more than the app's 5 seconds for a loopback connect.
+            ConnectTimeout = TimeSpan.FromSeconds(30),
             LanKey = lanKey,
             AppVersion = "test",
             TimeProvider = timeProvider ?? TimeProvider.System
@@ -79,6 +81,18 @@ public sealed class TestCluster : IAsyncDisposable
         var node = await MessengerNode.CreateAsync(options, settingsStore: null, messageStore: messageStore);
         _nodes.Add(node);
         return node;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="node"/> send its heartbeats to <paramref name="peer"/>. AddNodeAsync only
+    /// points the new node at the older ones, so without this the new node hears from an older one
+    /// once (the answer to its hello) and lists it as offline when <c>PeerTimeout</c> has passed.
+    /// </summary>
+    public static void AnnounceTo(MessengerNode node, MessengerNode peer)
+    {
+        var target = $"127.0.0.1:{peer.Options.DiscoveryPort}";
+        if (!node.Options.UnicastTargets.Contains(target))
+            node.Options.UnicastTargets.Add(target);
     }
 
     public static async Task<bool> WaitUntilAsync(Func<bool> condition, int timeoutMs = 8000)

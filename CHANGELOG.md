@@ -8,6 +8,24 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Added
 
+- **Resumable, reliable file transfers** — a resumed download keeps the files that already finished
+  (including across a restart or on a later day), checks a finished file that is still on disk and
+  downloads it again if it was removed, and remembers each file's target path before the download
+  starts. Quitting during a download no longer counts as a receiver cancel: the card returns as
+  "Failed — Interrupted by a restart" with **Resume**. Offers and sender cancels that did not reach a
+  peer are sent again when the peer appears online. An offer that could not be delivered is saved as
+  **Not delivered** with **Retry**, which sends the same offer id with a new lifetime and checks the
+  source files first.
+- **Configurable offer lifetime** — Settings offers 1 hour, 24 hours (default), 7 days or no limit
+  for unanswered file offers; the change applies to new offers immediately. Each offer carries its
+  lifetime to the receiver, which counts it from its own clock; older peers keep the previous
+  `ExpiresUtc` behaviour.
+- **File offers survive a restart** — offers and their files are saved in the local database (new
+  `TransferFiles` table and new nullable columns on `Transfers`) and put back at startup before the
+  network is joined: an unanswered offer can still be accepted or rejected, an interrupted download
+  comes back as "Failed — Interrupted by a restart" with **Resume**, and an open outgoing offer
+  stays cancellable and servable. An offer whose 24-hour lifetime ran out while the app was closed
+  is "Expired" at startup; the lifetime is not extended by a restart.
 - **Start at login** — a Settings checkbox, off by default, writes a per-user login entry (Windows
   `Run` key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray
   when the tray is on, otherwise minimized. No administrator rights. The checkbox reads the real OS
@@ -30,6 +48,10 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Changed
 
+- **File offer lifetime is now 24 hours by default** (was 30 minutes) and can be changed in
+  Settings. The default ports and existing offers keep their own lifetime; a restart never extends
+  it. Transfer database writes are serialized off the download lock so updates never overtake each
+  other or block a download.
 - **Default ports** — discovery moved from UDP 2425 to UDP 24700 and the hub from TCP 2426 to
   TCP 24701, because other LAN software commonly uses port 2425.
 - Saved default ports are migrated automatically on first start: a stored port equal to the old

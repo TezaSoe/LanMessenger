@@ -87,6 +87,9 @@ public partial class App : Application
                 EnableBroadcast = settings.EnableBroadcast,
                 ShowMessagePopups = settings.ShowMessagePopups,
                 MinimizeToTray = settings.MinimizeToTray,
+                OfferLifetime = settings.OfferLifetimeHours <= 0
+                    ? Timeout.InfiniteTimeSpan
+                    : TimeSpan.FromHours(settings.OfferLifetimeHours),
                 AppVersion = AppInfo.Version
             };
             options.UnicastTargets.AddRange(settings.ManualPeers);

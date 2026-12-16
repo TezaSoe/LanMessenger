@@ -1030,6 +1030,125 @@ public class MainWindowTests
 
     private static MainViewModel CreateViewModel(RecordingChat chat) => new(chat, new AppSettings());
 
+
+    [AvaloniaFact]
+    public void A_restored_incoming_offer_shows_Accept_and_Reject()
+    {
+        var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        // The row the restart put back: the service holds it, the store still says "offered".
+        var id = Guid.NewGuid();
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = id, LocalNodeId = "self", PeerNodeId = "node-a", PeerName = "Alice",
+            Title = "restored.png", State = "offered", TotalBytes = 4096,
+            IsIncoming = true, TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        chat.HeldTransfers.Add(id);
+        vm.SelectedPeer = null;
+        Pump();
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Any());
+
+        var card = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        Assert.Equal("Waiting for your answer", card.StateLabel);
+        Assert.True(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.True(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+    }
+
+    [AvaloniaFact]
+    public void An_interrupted_download_shows_Failed_with_Resume()
+    {
+        var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        var id = Guid.NewGuid();
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = id, LocalNodeId = "self", PeerNodeId = "node-a", PeerName = "Alice",
+            // RestoreAsync rewrote the row: the download became failed with the reason.
+            Title = "big.bin", State = "failed", Error = "Interrupted by a restart",
+            TotalBytes = 4096, BytesTransferred = 1024,
+            IsIncoming = true, TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        chat.HeldTransfers.Add(id);
+        vm.SelectedPeer = null;
+        Pump();
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Any());
+
+        var card = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        Assert.Equal("Failed", card.StateLabel);
+        Assert.Equal("Interrupted by a restart", card.Error);
+        Assert.True(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+        Assert.False(FindContentButton(window, "Accept")?.IsVisible ?? false);
+    }
+
+    [AvaloniaFact]
+    public void A_restored_outgoing_offer_shows_Offered_and_Cancel()
+    {
+        var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        var id = Guid.NewGuid();
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = id, LocalNodeId = "self", PeerNodeId = "node-a", PeerName = "Alice",
+            Title = "offer.zip", State = "offered", TotalBytes = 4096,
+            IsIncoming = false, TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        chat.HeldTransfers.Add(id);
+        vm.SelectedPeer = null;
+        Pump();
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Any());
+
+        var card = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        Assert.Equal("Offered", card.StateLabel);
+        Assert.True(FindButton(window, "TransferCancelOutgoingButton")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+    }
+
+    [AvaloniaFact]
+    public void An_old_row_without_file_rows_shows_No_longer_available_and_no_button()
+    {
+        var chat = new RecordingChat();
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        // v1.0.0 row: the service did not restore it, so it is not held.
+        chat.AddTransfer(new TransferRecord
+        {
+            Id = Guid.NewGuid(), LocalNodeId = "self", PeerNodeId = "node-a", PeerName = "Alice",
+            Title = "old.bin", State = "offered", TotalBytes = 4096,
+            IsIncoming = true, TimestampUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        vm.SelectedPeer = null;
+        Pump();
+        vm.SelectedPeer = vm.Peers.Single();
+        PumpUntil(() => vm.Timeline.OfType<TransferViewModel>().Any());
+
+        var card = Assert.Single(vm.Timeline.OfType<TransferViewModel>());
+        Assert.Equal("No longer available", card.StateLabel);
+        Assert.False(FindContentButton(window, "Accept")?.IsVisible ?? false);
+        Assert.False(FindContentButton(window, "Reject")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferCancelButton")?.IsVisible ?? false);
+        Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
+    }
+
     private static MainWindow CreateWindow(MainViewModel vm)
     {
         var window = new MainWindow { Width = 700, Height = 480, DataContext = vm };
@@ -1453,9 +1572,21 @@ public class MainWindowTests
                 _history.Where(m => m.PeerNodeId == peerNodeId && m.TimestampUtc >= from && m.TimestampUtc <= to)
                     .OrderBy(m => m.TimestampUtc).ToList());
 
+        public Task<IReadOnlyList<TransferRecord>> GetTransferRangeAsync(string peerNodeId, DateTimeOffset fromUtc,
+            DateTimeOffset toUtcExclusive, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<TransferRecord>>(
+                Transfers.Where(t => t.PeerNodeId == peerNodeId &&
+                                      t.TimestampUnixMs >= fromUtc.ToUnixTimeMilliseconds() &&
+                                      t.TimestampUnixMs < toUtcExclusive.ToUnixTimeMilliseconds())
+                    .OrderBy(t => t.TimestampUnixMs).ToList());
+
         public void AddTransfer(TransferRecord record) => Transfers.Add(record);
 
         public List<TransferRecord> Transfers { get; } = [];
+
+        public HashSet<Guid> HeldTransfers { get; } = [];
+
+        public bool IsTransferHeld(Guid transferId) => HeldTransfers.Contains(transferId);
 
         public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default)
         {
@@ -1466,6 +1597,11 @@ public class MainWindowTests
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
             CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
             Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+
+        public Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before,
+            int limit, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>(
+            _history.Where(m => m.PeerNodeId == peerNodeId && m.TimestampUtc < before)
+                .OrderByDescending(m => m.TimestampUtc).Take(limit).OrderBy(m => m.TimestampUtc).ToList());
 
         public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
             IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,
@@ -1572,6 +1708,8 @@ public class MainWindowTests
         public Task<IReadOnlyList<LanMessenger.Core.Storage.TransferRecord>> GetTransfersAsync(
             string peerNodeId, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<LanMessenger.Core.Storage.TransferRecord>>([]);
+
+        public bool IsTransferHeld(Guid transferId) => false;
 
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
