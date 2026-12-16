@@ -1407,6 +1407,18 @@ public sealed class FileTransferService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Runs a change that first reads the saved row and then decides. It waits behind the writes that
+    /// are already queued: read earlier, the row would still say "offered" right after our own cancel,
+    /// and a late "downloading" would replace "cancelled" for good. The sequence number is taken now,
+    /// so a snapshot queued later still wins.
+    /// </summary>
+    private Task ChangeSavedRowAsync(string description, Func<long, Task> change)
+    {
+        var seq = Interlocked.Increment(ref _persistCounter);
+        return QueueWrite(description, () => change(seq));
+    }
+
     private async Task ContinueAfterAsync(Task previous, string description, Func<Task> write)
     {
         await previous.ConfigureAwait(false);
@@ -1449,7 +1461,11 @@ public sealed class FileTransferService : IAsyncDisposable
     /// Marks the saved card of an offer that is no longer in memory as "No longer available". Only a
     /// card that could still look live is touched; a finished card keeps the state it ended in.
     /// </summary>
-    private async Task MarkStoredGoneAsync(Guid transferId)
+    private Task MarkStoredGoneAsync(Guid transferId) =>
+        ChangeSavedRowAsync($"mark transfer {transferId} as no longer available",
+            seq => MarkStoredGoneAsync(transferId, seq));
+
+    private async Task MarkStoredGoneAsync(Guid transferId, long seq)
     {
         if (_store is null)
             return;
@@ -1463,7 +1479,6 @@ public sealed class FileTransferService : IAsyncDisposable
 
             record.State = TransferStates.Gone;
             record.Error = null;
-            var seq = Interlocked.Increment(ref _persistCounter);
             await SaveSnapshotAsync(record, seq).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -1477,7 +1492,11 @@ public sealed class FileTransferService : IAsyncDisposable
     /// timeline about it. The card must be our own outgoing one for the peer that reported the status,
     /// so a report can never move another peer's card.
     /// </summary>
-    private async Task UpdateStoredFromStatusAsync(TransferStatus status)
+    private Task UpdateStoredFromStatusAsync(TransferStatus status) =>
+        ChangeSavedRowAsync($"update transfer {status.TransferId} from a status",
+            seq => UpdateStoredFromStatusAsync(status, seq));
+
+    private async Task UpdateStoredFromStatusAsync(TransferStatus status, long seq)
     {
         if (_store is null)
             return;
@@ -1506,7 +1525,6 @@ public sealed class FileTransferService : IAsyncDisposable
             record.State = state;
             record.Error = error;
             record.BytesTransferred = Math.Max(record.BytesTransferred, status.BytesTransferred);
-            var seq = Interlocked.Increment(ref _persistCounter);
             await SaveSnapshotAsync(record, seq).ConfigureAwait(false);
 
             ProgressChanged?.Invoke(this, new TransferProgress
@@ -1613,7 +1631,11 @@ public sealed class FileTransferService : IAsyncDisposable
         _ = ApplyLateSenderCancelAsync(args.TransferId, args.FromNodeId);
     }
 
-    private async Task ApplyLateSenderCancelAsync(Guid transferId, string fromNodeId)
+    private Task ApplyLateSenderCancelAsync(Guid transferId, string fromNodeId) =>
+        ChangeSavedRowAsync($"mark transfer {transferId} as cancelled by the sender",
+            seq => ApplyLateSenderCancelAsync(transferId, fromNodeId, seq));
+
+    private async Task ApplyLateSenderCancelAsync(Guid transferId, string fromNodeId, long seq)
     {
         if (_store is null || _disposed)
             return;
@@ -1626,7 +1648,7 @@ public sealed class FileTransferService : IAsyncDisposable
                 return;
             row.State = "cancelledBySender";
             row.Error = "Cancelled by the sender";
-            await SaveSnapshotAsync(row, Interlocked.Increment(ref _persistCounter)).ConfigureAwait(false);
+            await SaveSnapshotAsync(row, seq).ConfigureAwait(false);
             ProgressChanged?.Invoke(this, new TransferProgress
             {
                 TransferId = transferId,

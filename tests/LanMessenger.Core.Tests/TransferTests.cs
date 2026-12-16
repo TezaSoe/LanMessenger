@@ -1062,6 +1062,35 @@ public class TransferTests
     }
 
     [Fact]
+    public async Task A_status_that_arrives_right_after_the_senders_cancel_does_not_reopen_the_saved_card()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+
+        for (var i = 0; i < 5; i++)
+        {
+            var source = Path.Combine(cluster.Root, "src", $"late-status{i}.txt");
+            await CreateFileAsync(source, 128);
+            var offer = await OfferAsync(a, b, source);
+
+            await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+            // The cancel is reported, but its write may still be waiting: the late report must not
+            // read the row as it was before and win over it.
+            a.Events.RaiseTransferStatus(new TransferStatus
+            {
+                TransferId = offer.TransferId,
+                FromNodeId = b.Self.NodeId,
+                State = TransferStates.Downloading,
+                FileName = "late-status.txt",
+                BytesTransferred = 64,
+                TotalBytes = 128
+            });
+
+            await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, TransferStates.Cancelled);
+        }
+    }
+
+    [Fact]
     public async Task A_sender_cancel_that_races_the_receivers_decline_wins_on_both_sides()
     {
         var (cluster, a, b) = await PairAsync();
