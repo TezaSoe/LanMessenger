@@ -1297,6 +1297,87 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public void The_menu_beside_the_own_name_sets_the_status()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = CreateWindow(vm);
+        var button = window.FindControl<Button>("SelfStatusButton")!;
+        // Menu items only react to clicks inside a menu; in a plain flyout they were dead.
+        var menu = Assert.IsType<MenuFlyout>(button.Flyout);
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        Assert.Equal("Automatic,Active,Busy,Idle", string.Join(',', items.Select(i => i.Header)));
+
+        items[2].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
+
+        Assert.Equal(LanMessenger.Core.Presence.PresenceMode.Busy, chat.PresenceMode);
+        Assert.Equal("Busy", vm.SelfStatusName);
+    }
+
+    [AvaloniaFact]
+    public void Escape_in_the_message_box_closes_the_emoji_picker()
+    {
+        var data = Directory.CreateTempSubdirectory("lm-emoji-");
+        try
+        {
+            var chat = new RecordingChat();
+            using var _ = chat;
+            var vm = CreateViewModel(chat);
+            var window = new MainWindow(dataFolder: data.FullName) { Width = 900, Height = 600, DataContext = vm };
+            window.AttachViewModel(vm);
+            window.Show();
+            Pump();
+            var button = window.FindControl<Button>("EmojiButton")!;
+            var box = window.FindControl<TextBox>("ComposeBox")!;
+            button.Flyout!.ShowAt(button);
+            Pump();
+            Assert.True(button.Flyout.IsOpen);
+
+            box.RaiseEvent(new Avalonia.Input.KeyEventArgs
+            {
+                RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Avalonia.Input.Key.Escape,
+                Source = box
+            });
+            Pump();
+
+            Assert.False(button.Flyout.IsOpen);
+        }
+        finally
+        {
+            data.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void The_peer_dot_stays_visible_beside_a_long_name_and_an_unread_badge()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = new MainWindow { Width = 820, Height = 560, DataContext = vm };
+        window.AttachViewModel(vm);
+        window.Show();
+        Pump();
+        // Nobody is selected, so there is nobody whose status the title could show.
+        Assert.False(window.FindControl<Avalonia.Controls.Shapes.Ellipse>("ConversationStatusDot")!.IsVisible);
+
+        chat.Join("node-a", new string('W', 120));
+        Pump();
+        vm.Peers.Single().Unread = 120;
+        Pump();
+
+        var dot = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(),
+            e => e.Classes.Contains("peerStatus"));
+        var right = dot.TranslatePoint(new Point(dot.Bounds.Width, 0), window)!.Value.X;
+        Assert.True(dot.Bounds.Width >= 10);
+        // The peer list is 270 wide and the badge needs at least 20 of it.
+        Assert.True(right <= 250, $"the dot ends at {right}");
+    }
+
+    [AvaloniaFact]
     public void Very_long_self_name_keeps_the_status_dot_in_view()
     {
         var chat = new RecordingChat(new string('W', 120));

@@ -132,12 +132,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _ => "Active"
     };
 
-    public Avalonia.Media.IBrush SelfStatusBrush => SelfStatusName switch
-    {
-        "Busy" => Avalonia.Media.Brushes.IndianRed,
-        "Idle" => Avalonia.Media.Brushes.Goldenrod,
-        _ => Avalonia.Media.Brushes.ForestGreen
-    };
+    public Avalonia.Media.IBrush SelfStatusBrush => PeerViewModel.BrushFor(SelfStatus);
+
+    public string SelfStatusTip => $"Your status: {SelfStatusName}. Click to change it.";
 
     /// <summary>Recomputes the presence the mode resolves to and pushes it to the peers at once.</summary>
     public async Task SetSelfPresenceModeAsync(Presence.PresenceMode mode)
@@ -152,6 +149,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SelfStatus));
         OnPropertyChanged(nameof(SelfStatusName));
         OnPropertyChanged(nameof(SelfStatusBrush));
+        OnPropertyChanged(nameof(SelfStatusTip));
     }
 
     public IReadOnlyList<string> PeerSortOptions { get; } = ["Name", "Host", "OS", "Unread"];
@@ -203,8 +201,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>The selected peer's presence name for the title dot's accessible name.</summary>
     public string ConversationStatusName => SelectedPeer?.StatusName ?? "Active";
 
-    public Avalonia.Media.IBrush ConversationStatusBrush => SelectedPeer?.StatusBrush
-        ?? Avalonia.Media.Brushes.ForestGreen;
+    public Avalonia.Media.IBrush ConversationStatusBrush =>
+        PeerViewModel.BrushFor(SelectedPeer?.Status ?? Presence.PresenceStatus.Active);
     public bool HasConversation => SelectedPeer is not null;
     public bool HasPeers => Peers.Count > 0;
     public bool HasNoPeers => Peers.Count == 0;

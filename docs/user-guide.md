@@ -42,7 +42,7 @@ app.
 
 ## Presence
 
-Your own status is the coloured dot beside your name at the top left: green **Active**, amber
+Your own status is the coloured dot beside your name at the top left: green **Active**, yellow
 **Idle**, red **Busy**. Click it to pick **Automatic**, **Active**, **Idle** or **Busy**; the peer
 list and the open conversation header show the same dot for each peer. **Automatic** is Active and
 switches to Idle after 5 minutes without keyboard or mouse input on the computer, returning to

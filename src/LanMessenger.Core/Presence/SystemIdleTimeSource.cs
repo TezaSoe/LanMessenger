@@ -24,17 +24,21 @@ public sealed partial class SystemIdleTimeSource : IIdleTimeSource
         var input = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
         if (!GetLastInputInfo(ref input))
             return null;
-        var uptime = (uint)Environment.TickCount;
-        if (input.dwTime > uptime)
-            return 0;
-        return (uptime - input.dwTime) / 1000.0;
+        return WindowsIdleSeconds((uint)Environment.TickCount, input.dwTime);
     }
+
+    /// <summary>
+    /// Both values are the 32-bit millisecond counter that starts again after 49.7 days. Subtracting
+    /// without overflow checks gives the right distance across that point, too.
+    /// </summary>
+    internal static double WindowsIdleSeconds(uint now, uint lastInput) =>
+        Math.Max(0, unchecked((int)(now - lastInput))) / 1000.0;
 
     [SupportedOSPlatform("macos")]
     private static double? GetMacSecondsSinceLastInput()
     {
-        var any = (ulong)CGEventType.kCGEventMouseMoved; // any event type; the call scans all sources
-        var seconds = CGEventSourceSecondsSinceLastEventType(CGEventSourceStateID.CombinedSessionState, any);
+        // Any input, so typing without touching the mouse counts as well.
+        var seconds = CGEventSourceSecondsSinceLastEventType(HidSystemState, AnyInputEventType);
         return seconds < 0 ? null : seconds;
     }
 
@@ -50,19 +54,13 @@ public sealed partial class SystemIdleTimeSource : IIdleTimeSource
         public uint dwTime;
     }
 
-    private enum CGEventSourceStateID
-    {
-        HIDSystemState = 0,
-        CombinedSessionState = 1
-    }
-
-    private enum CGEventType
-    {
-        kCGEventMouseMoved = 5
-    }
+    /// <summary>kCGEventSourceStateHIDSystemState: what the hardware reports.</summary>
+    private const int HidSystemState = 1;
+    /// <summary>kCGAnyInputEventType.</summary>
+    private const uint AnyInputEventType = uint.MaxValue;
 
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
     [SupportedOSPlatform("macos")]
-    private static extern double CGEventSourceSecondsSinceLastEventType(CGEventSourceStateID stateID, ulong eventType);
+    private static extern double CGEventSourceSecondsSinceLastEventType(int stateId, uint eventType);
 #pragma warning restore CA2101
 }

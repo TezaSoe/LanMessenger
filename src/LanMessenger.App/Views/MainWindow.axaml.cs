@@ -44,65 +44,66 @@ public partial class MainWindow : Window
 
     private readonly string _dataFolder;
     private RecentEmojiStore? _recentEmoji;
-    private bool _emojiFlyoutHooked;
+    private Decorator? _recentEmojiHost;
 
     /// <summary>
-    /// Fills the emoji flyout: a Recent row of the last used emoji followed by the categories. Emoji
-    /// are drawn as text with the system's emoji font. Clicks insert through
-    /// <see cref="InsertEmojiAtCaret"/> and leave the flyout open; Escape or a click outside closes it
-    /// and returns the focus to the message box (a flyout with ShowMode Standard does that for us).
+    /// Connects the emoji flyout. Its content is made when it first opens, so the hundreds of buttons
+    /// cost nothing at startup. A click inserts through <see cref="InsertEmojiAtCaret"/> and leaves
+    /// the flyout open; the focus stays in the message box.
     /// </summary>
-    internal void BuildEmojiPicker()
+    private void BuildEmojiPicker()
     {
-        var flyout = this.FindControl<Button>("EmojiButton")?.Flyout as Flyout;
-        var panel = ((flyout?.Content as Border)?.Child as ScrollViewer)?.Content as StackPanel;
-        if (panel is null || flyout is null)
+        if (EmojiButton.Flyout is not Flyout flyout)
             return;
-
-        _recentEmoji = new RecentEmojiStore(_dataFolder);
-        panel.Children.Clear();
-        var recent = _recentEmoji.LoadAsync().GetAwaiter().GetResult();
-        if (recent.Count > 0)
-        {
-            var header = new TextBlock
-            {
-                Text = "Recent",
-                FontWeight = Avalonia.Media.FontWeight.SemiBold,
-                FontSize = 11,
-                Opacity = 0.7
-            };
-            panel.Children.Add(header);
-            panel.Children.Add(EmojiRow(recent));
-        }
-
-        foreach (var (category, emoji) in EmojiCatalog.Categories)
-        {
-            var header = new TextBlock
-            {
-                Text = category,
-                FontWeight = Avalonia.Media.FontWeight.SemiBold,
-                FontSize = 11,
-                Opacity = 0.7
-            };
-            panel.Children.Add(header);
-            panel.Children.Add(EmojiRow(emoji));
-        }
-
-        if (_emojiFlyoutHooked)
-            return;
-        _emojiFlyoutHooked = true;
-        flyout.Opened += (_, _) =>
-        {
-            var box = this.FindControl<TextBox>("ComposeBox");
-            _ = box?.Focus();
-        };
-        // Escape or a click outside closed it: typing continues in the message box.
-        flyout.Closed += (_, _) =>
-        {
-            var box = this.FindControl<TextBox>("ComposeBox");
-            _ = box?.Focus();
-        };
+        flyout.Opening += (_, _) => FillEmojiPicker(flyout);
+        flyout.Opened += (_, _) => ComposeBox.Focus();
+        // A click outside or Escape closed it: typing continues in the message box.
+        flyout.Closed += (_, _) => ComposeBox.Focus();
+        // The focus is in the message box, outside the flyout, so the flyout never sees this key.
+        AddHandler(KeyDownEvent, OnEscapeClosesEmoji, RoutingStrategies.Tunnel);
     }
+
+    private void OnEscapeClosesEmoji(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || EmojiButton.Flyout is not { IsOpen: true } flyout)
+            return;
+        flyout.Hide();
+        e.Handled = true;
+    }
+
+    private void FillEmojiPicker(Flyout flyout)
+    {
+        if (((flyout.Content as Border)?.Child as ScrollViewer)?.Content is not StackPanel panel)
+            return;
+
+        if (_recentEmojiHost is null)
+        {
+            _recentEmoji = new RecentEmojiStore(_dataFolder);
+            _recentEmojiHost = new Decorator();
+            panel.Children.Add(_recentEmojiHost);
+            foreach (var (category, emoji) in EmojiCatalog.Categories)
+            {
+                panel.Children.Add(EmojiHeader(category));
+                panel.Children.Add(EmojiRow(emoji));
+            }
+        }
+
+        // Read again at every opening, not at every click: the buttons must not move under the pointer
+        // while several emoji are picked.
+        var recent = _recentEmoji!.LoadAsync().GetAwaiter().GetResult();
+        _recentEmojiHost.IsVisible = recent.Count > 0;
+        _recentEmojiHost.Child = recent.Count == 0
+            ? null
+            : new StackPanel { Spacing = 6, Children = { EmojiHeader("Recent"), EmojiRow(recent) } };
+    }
+
+    private static TextBlock EmojiHeader(string text) => new()
+    {
+        Text = text,
+        FontWeight = Avalonia.Media.FontWeight.SemiBold,
+        FontSize = 11,
+        Opacity = 0.7
+    };
 
     private StackPanel EmojiRow(IReadOnlyList<string> emoji)
     {
@@ -127,21 +128,12 @@ public partial class MainWindow : Window
                 if (box is null)
                     return;
                 InsertEmojiAtCaret(box, item);
-                _ = TrackRecentEmojiAsync(item);
+                _ = _recentEmoji?.AddAsync(item);
             };
             wrap.Children.Add(button);
         }
 
         return row;
-    }
-
-    private async Task TrackRecentEmojiAsync(string emoji)
-    {
-        if (_recentEmoji is null)
-            return;
-        await _recentEmoji.AddAsync(emoji).ConfigureAwait(false);
-        // Rebuild so the Recent row follows the newest pick.
-        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(BuildEmojiPicker);
     }
 
     /// <summary>
@@ -482,7 +474,7 @@ public partial class MainWindow : Window
             return;
         _ = WithDialogAsync(async () =>
         {
-            var window = new SettingsWindow(_viewModel.Chat, _viewModel.Settings, _startup);
+            var window = new SettingsWindow(_viewModel.Chat, _viewModel.Chat.Settings, _startup);
             await window.ShowDialog(this);
             _viewModel.RefreshSelfStatus();
         });
@@ -623,7 +615,8 @@ public partial class MainWindow : Window
     }
 
     public void ShowStartupError(Exception exception, int? port = null)
-    {        Title = "LAN Messenger — start failed";
+    {
+        Title = "LAN Messenger — start failed";
         Content = new ScrollViewer
         {
             Padding = new Avalonia.Thickness(20),

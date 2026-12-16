@@ -96,6 +96,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         stored.HubPort = options.HubPort;
         stored.DiscoveryPort = options.DiscoveryPort;
         stored.LanKey = options.LanKey;
+        stored.DownloadDirectory ??= options.DownloadDirectory;
         options.PresenceMode = stored.PresenceMode;
 
         var authenticator = new LanKeyAuthenticator(options.LanKey);
@@ -359,7 +360,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     {
         lock (_presenceGate)
         {
-            var idle = Options.IdleTimeSource?.GetSecondsSinceLastInput();
+            double? idle = null;
+            try { idle = Options.IdleTimeSource?.GetSecondsSinceLastInput(); }
+            catch { /* no idle time from this system: stay Active, and never stop the start */ }
             var automatic = idle is double seconds && seconds >= Options.IdleAfter.TotalSeconds
                 ? Presence.PresenceStatus.Idle
                 : Presence.PresenceStatus.Active;

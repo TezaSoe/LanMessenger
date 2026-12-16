@@ -77,6 +77,8 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Fixed
 
+- Settings shows the values in use when it is opened again. It used to show the ones from the start of
+  the app, and saving wrote them back.
 - **Clear states for expired and lost file offers.** Accepting an offer that has lapsed, or whose
   sender went offline or no longer holds it, now says "Expired", "Sender is offline" or "No longer
   available" instead of starting a download that never begins; the state is saved on both sides and

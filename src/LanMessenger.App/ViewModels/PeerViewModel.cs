@@ -39,11 +39,21 @@ public partial class PeerViewModel : ObservableObject
         _ => "Active"
     };
 
-    public Avalonia.Media.IBrush StatusBrush => StatusName switch
+    public Avalonia.Media.IBrush StatusBrush => BrushFor(Peer.Status);
+
+    private static readonly Avalonia.Media.IBrush Green = Dot("#22A550");
+    private static readonly Avalonia.Media.IBrush Red = Dot("#E03E3E");
+    private static readonly Avalonia.Media.IBrush Yellow = Dot("#F0B400");
+
+    private static Avalonia.Media.IBrush Dot(string color) =>
+        new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Avalonia.Media.Color.Parse(color));
+
+    /// <summary>The dot's colour everywhere in the window; clear on the light and the dark theme.</summary>
+    internal static Avalonia.Media.IBrush BrushFor(Presence.PresenceStatus status) => status switch
     {
-        "Busy" => Avalonia.Media.Brushes.IndianRed,
-        "Idle" => Avalonia.Media.Brushes.Goldenrod,
-        _ => Avalonia.Media.Brushes.ForestGreen
+        Presence.PresenceStatus.Busy => Red,
+        Presence.PresenceStatus.Idle => Yellow,
+        _ => Green
     };
 
     public string NodeId => Peer.NodeId;

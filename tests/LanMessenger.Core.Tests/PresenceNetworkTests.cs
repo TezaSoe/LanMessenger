@@ -151,6 +151,32 @@ public class PresenceNetworkTests
     }
 
     [Fact]
+    public void Windows_idle_time_is_right_when_the_system_counter_starts_again()
+    {
+        Assert.Equal(5, SystemIdleTimeSource.WindowsIdleSeconds(10_000, 5_000));
+        // The last input was 2 s before the 32-bit counter started again, and it is now 1 s after.
+        Assert.Equal(3, SystemIdleTimeSource.WindowsIdleSeconds(1_000, unchecked(0u - 2_000)));
+        // An input that arrives between the two calls is newer than "now".
+        Assert.Equal(0, SystemIdleTimeSource.WindowsIdleSeconds(1_000, 1_016));
+    }
+
+    private sealed class BrokenIdleTimeSource : IIdleTimeSource
+    {
+        public double? GetSecondsSinceLastInput() => throw new EntryPointNotFoundException();
+    }
+
+    [Fact]
+    public async Task A_broken_idle_source_does_not_stop_the_start_and_stays_active()
+    {
+        await using var cluster = new TestCluster();
+        var node = await cluster.AddNodeAsync("Dana", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
+            idleTimeSource: new BrokenIdleTimeSource());
+        Assert.Equal(PresenceStatus.Active, node.Self.Status);
+        await node.SetPresenceModeAsync(PresenceMode.Busy);
+        Assert.Equal(PresenceStatus.Busy, node.Self.Status);
+    }
+
+    [Fact]
     public async Task Without_an_idle_source_automatic_stays_active()
     {
         await using var cluster = new TestCluster();

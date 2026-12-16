@@ -314,8 +314,11 @@ public partial class App : Application
             var result = await new Core.Updates.UpdateChecker(http, AppInfo.RepositoryUrl)
                 .CheckAsync(AppInfo.Version).ConfigureAwait(false);
 
-            settings.LastUpdateCheckUtc = now;
-            await store.SaveAsync(settings).ConfigureAwait(false);
+            // The settings in use, not the copy read at startup: a status or setting changed while the
+            // check was running must not be written back to its old value.
+            var current = viewModel.Chat.Settings;
+            current.LastUpdateCheckUtc = now;
+            await store.SaveAsync(current).ConfigureAwait(false);
 
             if (result.HasUpdate && result.LatestVersion is { } latest)
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => viewModel.ReportUpdateAvailable(latest));
