@@ -66,6 +66,43 @@ public class TransferViewModelTests
     }
 
     [AvaloniaFact]
+    public void An_undelivered_offer_says_so_and_offers_retry_until_it_arrives()
+    {
+        var chat = new StubChatService();
+        var viewModel = new MainViewModel(chat, new AppSettings());
+        var id = Guid.NewGuid();
+        void Report(string state, string? error = null)
+        {
+            chat.ReportTransfer(new TransferProgress
+            {
+                TransferId = id,
+                PeerName = "Alice",
+                PeerNodeId = "node-a",
+                IsIncoming = false,
+                FileName = "report.txt",
+                TotalBytes = 10,
+                State = state,
+                Error = error
+            });
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
+
+        Report("undelivered", "Peer is offline.");
+        var card = Assert.Single(viewModel.Transfers);
+        Assert.Equal("Not delivered", card.StateLabel);
+        Assert.Equal("Peer is offline.", card.Error);
+        Assert.True(card.CanRetryOutgoing);
+
+        Report("offered");
+        Assert.Equal("Offered", card.StateLabel);
+        Assert.False(card.CanRetryOutgoing);
+
+        // After a failed download the receiver resumes; the sender has nothing to retry.
+        Report("failed", "Disk full");
+        Assert.False(card.CanRetryOutgoing);
+    }
+
+    [AvaloniaFact]
     public void A_completed_file_kept_beside_another_can_be_shown_in_folder()
     {
         // "Keep both" saves "report (1).txt"; the card used to point at the folder, report the file

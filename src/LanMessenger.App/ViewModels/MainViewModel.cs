@@ -638,10 +638,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             transfer.SavedPath = progress.LocalPath;
         transfer.FileName = progress.FileName;
         transfer.Error = progress.Error;
-        if (progress.State == "failed" && !string.IsNullOrEmpty(progress.Error))
+        if (progress.State is "failed" or TransferStates.Undelivered && !string.IsNullOrEmpty(progress.Error))
             StatusText = progress.Error;
         if (progress.State is "offered" or "accepted" or "declined" or "downloading" or "completed" or "skipped" or "cancelled" or "cancelledBySender" or "cancelledByReceiver" or "failed"
-            or TransferStates.Expired or TransferStates.Gone or TransferStates.Interrupted or TransferStates.Unknown)
+            or TransferStates.Undelivered or TransferStates.Expired or TransferStates.Gone or TransferStates.Interrupted or TransferStates.Unknown)
             transfer.State = progress.State;
     }
 

@@ -50,7 +50,8 @@ public class SendOrderTests
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
             (await b.GetConversationAsync(a.Self.NodeId)).Any(m => m.Text == "here it is")));
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await b.GetTransfersAsync(a.Self.NodeId)).Any(t => t.TimestampUnixMs == SendTime.ToUnixTimeMilliseconds())));
+            (await b.GetTransfersAsync(a.Self.NodeId)).Any(t => t.TimestampUnixMs == SendTime.ToUnixTimeMilliseconds()) &&
+            (await a.GetTransfersAsync(b.Self.NodeId)).Count == 1));
 
         foreach (var node in new[] { a, b })
         {

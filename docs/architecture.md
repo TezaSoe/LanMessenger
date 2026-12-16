@@ -45,7 +45,16 @@ flowchart LR
 1. The sender creates an offer (id, name, size, hash) and invokes it on the peer.
 2. The receiver stores the offer and shows it in the timeline. Accept sends the transfer id back.
 3. The sender streams the file from its own Kestrel endpoint; the receiver writes to a temporary
-   file, verifies SHA-256 and renames it into place (conflict renaming included).
+   file, verifies SHA-256 and renames it into place (conflict renaming included). Each file's planned
+   target and finished flag are saved in `TransferFiles` before its download starts, so a resume
+   skips finished files, keeps paths across days and re-downloads only missing ones. Quitting during
+   a download keeps the persisted `downloading` snapshot and is not reported as a receiver cancel;
+   after a restart the card is restored as interrupted with Resume. Database writes are queued one
+   at a time on a background task, outside the download lock. The sender re-sends open offers and
+   undelivered cancels when a peer appears online; an offer that cannot be delivered is saved as
+   `undelivered` with its files and can be retried with the same id and a new lifetime.
+   `FileOfferDto.LifetimeSeconds` carries the offer lifetime (0 = no limit, missing = older peer);
+   the receiver counts it from its own receive time and stores the resulting expiry.
 4. Progress is pushed over the hub. A download that receives no data for 30 s fails with "Sender did
    not respond"; a connect to the sender times out after 5 s.
 
@@ -53,7 +62,7 @@ flowchart LR
 
 | Failure | Behaviour |
 | --- | --- |
-| Peer disappears mid-conversation | Peer expires after 15 s of silence; messages queue in the outbox and retry. |
+| Peer disappears mid-conversation | Peer expires after 15 s of silence; messages queue in the outbox and retry. Open offers and undelivered cancels are re-sent when the peer appears again. |
 | Hub unreachable (firewall, macOS Local Network) | Connect fails after 5 s; the message shows the failure and offers Retry; a "No route to host" case shows the macOS permission hint. |
 | Sender stalls during download | Transfer fails after 30 s of no data, never hangs. |
 | Port already bound | Startup error names the port and points at Settings → message port. |
@@ -65,7 +74,7 @@ flowchart LR
 ## Storage
 
 SQLite via EF Core, one database in the data folder: `Messages` (with per-message state), `Transfers`
-(with per-offer expiry and lifetime columns), `TransferFiles` (one row per offered file: relative
+(with per-offer expiry and lifetime columns, including the `undelivered` state), `TransferFiles` (one row per offered file: relative
 path, size, SHA-256, download token, local path and write time), `Peers` is in memory only.
 File offers are saved with their files in one transaction before a card is shown, on both sides, and
 put back into memory at startup before the hub accepts connections. Access tokens are cleared once

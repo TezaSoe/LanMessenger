@@ -35,12 +35,6 @@ public partial class TransferViewModel : ObservableObject
     public string PeerNodeId { get; }
     public bool IsIncoming { get; }
 
-    /// <summary>Where a failed outgoing offer can be re-sent from; null for incoming or non-file items.</summary>
-    public string? RetryPath { get; init; }
-
-    /// <summary>Who a failed outgoing offer goes back to on Retry.</summary>
-    public string? RetryPeerNodeId { get; init; }
-
     /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
     public string Sender => IsIncoming ? _nicknames?.GetNickname(PeerNodeId) ?? PeerName : "You";
 
@@ -61,6 +55,7 @@ public partial class TransferViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanCancel))]
     [NotifyPropertyChangedFor(nameof(CanCancelOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanResume))]
+    [NotifyPropertyChangedFor(nameof(CanRetryOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
     [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
     private string _state;
@@ -126,8 +121,9 @@ public partial class TransferViewModel : ObservableObject
     /// <summary>A download can resume after it failed or the receiver cancelled it themselves —
     /// not after the sender pulled the offer back ("Cancelled by the sender") or it was declined.</summary>
     public bool CanResume => IsIncoming && State is "cancelled" or "failed";
-    /// <summary>A failed offer can be sent again to the same peer.</summary>
-    public bool CanRetryOutgoing => !IsIncoming && State == "failed" && RetryPath is not null;
+    /// <summary>An offer that never reached the peer can be sent again. After a failed download it is
+    /// the receiver who resumes.</summary>
+    public bool CanRetryOutgoing => !IsIncoming && State == TransferStates.Undelivered;
     public string StateLabel => State switch
     {
         "offered" => IsIncoming ? "Waiting for your answer" : "Offered",
@@ -141,6 +137,7 @@ public partial class TransferViewModel : ObservableObject
         "cancelledByReceiver" => "Cancelled by the receiver",
         "cancelledBySender" => "Cancelled by the sender",
         "failed" => "Failed",
+        TransferStates.Undelivered => "Not delivered",
         TransferStates.Expired => "Expired",
         TransferStates.Gone => "No longer available",
         TransferStates.Interrupted => "Interrupted",
@@ -226,14 +223,15 @@ public partial class TransferViewModel : ObservableObject
         State = "cancelled";
     }
 
-    /// <summary>Sends a failed offer again, to the same peer and paths.</summary>
+    /// <summary>Sends an undelivered offer again with the same transfer id and a new lifetime.</summary>
     [RelayCommand]
     private async Task RetryOutgoingAsync()
     {
-        if (RetryPath is null || RetryPeerNodeId is null)
+        if (!CanRetryOutgoing)
             return;
-        State = "downloading";
-        await _chat.SendFilesAsync([RetryPeerNodeId], [RetryPath]);
+        // The source check and the connect leave the UI thread. The core reports "offered", or
+        // "undelivered" with the reason, so the card never claims an offer that did not arrive.
+        await Task.Run(() => _chat.RetryFileOfferAsync(TransferId));
     }
 
     private static string FormatBytes(long value)

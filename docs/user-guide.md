@@ -63,8 +63,12 @@ is shown. Every final state is saved, so the same label is shown after a restart
 update cannot change it. Offers survive a restart: an unanswered offer can still be accepted or
 rejected afterwards, a download that was interrupted comes back as "Failed — Interrupted by a
 restart" with **Resume**, and an open offer the sender can still serve stays on its card. The
-lifetime is not extended by a restart; an offer whose 24 hours passed while the app was closed is
-"Expired" at startup. Received files are verified with SHA-256 before they are reported as
+lifetime is not extended by a restart; an offer whose lifetime passed while the app was closed is
+"Expired" at startup. The receiver counts an offer's lifetime from its own clock, so a clock that
+differs from the sender's does not expire an offer early. A resumed download skips files that already
+finished, keeps their saved destination path even on another day, and downloads a finished file
+again only if it was removed from disk. Quitting during a download does not cancel it for the
+sender; on the next start the card reads "Failed — Interrupted by a restart" and offers **Resume**. Received files are verified with SHA-256 before they are reported as
 complete.
 
 A restored offer keeps the buttons it had. After a restart, a card that was still waiting for an
@@ -73,7 +77,10 @@ hours are gone; an offer the sender made still shows **Offered** and **Cancel**.
 cannot restore — saved by version 1.0.0, or without the file information an offer needs — reads
 "No longer available" if it was waiting for an answer, and "Interrupted" (incoming) or "Result
 unknown" (outgoing) if it was connecting or downloading. Those cards have no action buttons; the
-sender can offer the file again from the message it was attached to.
+sender can offer the file again from the message it was attached to. An offer that never reached
+the peer is saved as "Not delivered" on the sender with **Retry**, which re-sends the same offer with
+a fresh lifetime after checking the source files. If one side was closed when the other declined,
+finished or cancelled a transfer, both cards are brought in step when the two see each other again.
 
 - If a file of the same name exists, the receiver can **Keep both**; the new file is renamed
   (`report.pdf` → `report (2).pdf`) and the card shows the real saved name.
@@ -128,6 +135,7 @@ sending the offer without it.
 | LAN key | Shared secret. When set, only peers that know it can connect and fetch files. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
+| Cancel unanswered file offers after | 1 hour, 24 hours (default), 7 days or no limit. Applies to new offers at once without a restart. The receiver counts the lifetime from when it receives the offer. |
 | Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens, including an entry turned off in Task Manager's Startup tab on Windows: show it as off and turn it on only when you tick the box here. On macOS the app must first be moved to the Applications folder. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |
 

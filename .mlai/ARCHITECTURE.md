@@ -29,13 +29,21 @@
 
 ## Transfer states (src/LanMessenger.Core/Transfers/TransferStates.cs)
 - Live states: `offered`, `accepted`, `downloading`, `completed`, `declined`, `failed`, `cancelled`,
-  `cancelledBySender`, `cancelledByReceiver`, `skipped`. Closed states that only a restart produces:
+  `cancelledBySender`, `cancelledByReceiver`, `skipped`, and `undelivered` (sender only: the offer never
+  reached the peer, the card shows Retry). Closed states that only a restart produces:
   `expired`, `gone`, `interrupted`, `unknown`.
 - The receiver's reports change a live outgoing card; the sender's offer answer and its cancel or
   withdraw change the receiver's card. `FileTransferService` keeps `_finalStates` per transfer id, so a
   late `cancelled`, `declined`, `failed` or `completed` report cannot overwrite an earlier final state.
-  The one exception is a resume: `downloading` after `cancelledByReceiver` or `failed` lifts the final
-  mark, and the sender follows the download to `completed`.
+  The one exception is a resume: `downloading` or `completed` after `cancelledByReceiver` or `failed`
+  lifts the final mark, and the sender follows the download to `completed`.
+- When a peer appears, `ResendOnPeerOnlineAsync` offers every transfer that is not closed again, with the
+  lifetime that is left. The receiver opens a card only for an unknown id; for its own card of that sender
+  it answers with the current state (from memory, or from the database for a closed card), which corrects
+  a report the sender missed. A cancel that was not delivered is sent again too: the row keeps its access
+  tokens until then, which is how `RestoreAsync` finds it.
+- The target of every file is saved before a download starts (`SaveFileTargetsAsync`), so a resume goes on
+  in the same folder. A file that took a target's name in the meantime is never overwritten.
 - A status is accepted only from the peer that holds the offer. `OnTransferStatus` returns early for a
   live transfer reported by another node, and `UpdateStoredFromStatusAsync` compares the stored row's
   peer id before it writes anything.
@@ -43,7 +51,8 @@
   `gone` (offers live in memory only, so none can continue), `accepted`/`downloading` to `interrupted`
   for the receiver and `unknown` for the sender (the file may have arrived), and keeps every other
   state. `IsClosed` marks the states whose card shows no Accept, Reject, Cancel or Resume button.
-- An unanswered offer expires 24 hours after it was created (`OfferLifetime`); both sides save
+- An unanswered offer expires after the sender's `OfferLifetime` (24 hours by default, set in Settings,
+  `LifetimeSeconds` 0 = no limit), which each side counts on its own clock; both sides save
   `expired` and hide the action buttons.
 - Offer persistence (new): every offer and its files are saved in one transaction before a card is
   shown, on both sides (`Transfers` table plus `TransferFiles`: relative path, size, SHA-256, access
@@ -51,7 +60,7 @@
   receive folder on `Transfers`). `MessengerNode` backs an existing database up with `VACUUM INTO`
   (`lanmessenger-backup-before-PersistTransferOffers.db`) before applying the `PersistTransferOffers`
   migration, and `FileTransferService.RestoreAsync` puts the open offers back into memory before the
-  web host starts: sender rows `offered`/`accepted`/`downloading`/`failed`/`cancelledByReceiver` and
+  web host starts: sender rows `offered`/`accepted`/`downloading`/`failed`/`cancelledByReceiver`/`undelivered` and
   receiver rows `offered`/`accepted`/`downloading`/`failed`/`cancelled`. A receiver row that was
   accepted or downloading becomes `failed` "Interrupted by a restart" with Resume. An offer that
   expired while the app was closed becomes `expired` at startup. Rows without offer details or file

@@ -303,6 +303,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.CancelOutgoingAsync(transferId, ct);
 
+    public async Task<bool> RetryFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
+        await Transfers.RetryOfferAsync(transferId, ct).ConfigureAwait(false) is not null;
+
     public async Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
     {
         await SettingsStore.SaveAsync(settings, ct).ConfigureAwait(false);
@@ -312,6 +315,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Options.DownloadDirectory = settings.DownloadDirectory ?? Options.DownloadDirectory;
         Options.ShowMessagePopups = settings.ShowMessagePopups;
         Options.MinimizeToTray = settings.MinimizeToTray;
+        Options.OfferLifetime = settings.OfferLifetimeHours <= 0
+            ? Timeout.InfiniteTimeSpan
+            : TimeSpan.FromHours(settings.OfferLifetimeHours);
     }
 
     public async Task StopAsync()

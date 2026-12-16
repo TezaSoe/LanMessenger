@@ -91,5 +91,11 @@ public interface IChatService
     }
     void CancelTransfer(Guid transferId);
     Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Retries an undelivered offer with the same transfer id and a fresh lifetime; true when the peer
+    /// received it. The card follows the progress events either way.
+    /// </summary>
+    Task<bool> RetryFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.FromResult(false);
     Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default);
 }
