@@ -3,6 +3,7 @@ using LanMessenger.Core;
 using LanMessenger.Core.Discovery;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Startup;
+using Presence = LanMessenger.Core.Presence;
 
 namespace LanMessenger.App.ViewModels;
 
@@ -27,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
         _enableBroadcast = settings.EnableBroadcast;
         _showMessagePopups = settings.ShowMessagePopups;
         _minimizeToTray = settings.MinimizeToTray;
+        _presenceMode = settings.PresenceMode.ToString();
         _offerLifetime = OfferLifetimeLabel(settings.OfferLifetimeHours);
         _checkForUpdates = settings.CheckForUpdates;
         _manualPeers = string.Join(Environment.NewLine, settings.ManualPeers);
@@ -49,6 +51,8 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableBroadcast;
     [ObservableProperty] private bool _showMessagePopups;
     [ObservableProperty] private bool _minimizeToTray;
+    [ObservableProperty] private string _presenceMode;
+    public IReadOnlyList<string> PresenceModeOptions { get; } = ["Automatic", "Active", "Busy", "Idle"];
     [ObservableProperty] private string _offerLifetime;
     [ObservableProperty] private bool _checkForUpdates;
     [ObservableProperty]
@@ -177,6 +181,13 @@ public partial class SettingsViewModel : ObservableObject
         updated.EnableBroadcast = EnableBroadcast;
         updated.ShowMessagePopups = ShowMessagePopups;
         updated.MinimizeToTray = MinimizeToTray;
+        updated.PresenceMode = PresenceMode switch
+        {
+            "Active" => Presence.PresenceMode.Active,
+            "Busy" => Presence.PresenceMode.Busy,
+            "Idle" => Presence.PresenceMode.Idle,
+            _ => Presence.PresenceMode.Automatic
+        };
         updated.OfferLifetimeHours = OfferLifetimeHoursFor(OfferLifetime);
         updated.CheckForUpdates = CheckForUpdates;
         updated.ManualPeers = ManualPeers

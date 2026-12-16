@@ -11,12 +11,17 @@ namespace LanMessenger.Core.Security;
 public sealed class LanKeyAuthenticator
 {
     private readonly byte[]? _key;
+    private readonly string? _lanKey;
 
     public LanKeyAuthenticator(string? lanKey)
     {
+        _lanKey = string.IsNullOrWhiteSpace(lanKey) ? null : lanKey;
         if (!string.IsNullOrWhiteSpace(lanKey))
             _key = SHA256.HashData(Encoding.UTF8.GetBytes(lanKey));
     }
+
+    /// <summary>The configured LAN key as text, or null when packets are unsigned.</summary>
+    public string? LanKey => _lanKey;
 
     public bool Enabled => _key is not null;
 

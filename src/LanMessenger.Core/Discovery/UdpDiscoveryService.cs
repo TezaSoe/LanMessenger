@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Networking;
 using LanMessenger.Core.Peers;
+using LanMessenger.Core.Presence;
 using LanMessenger.Core.Security;
 
 namespace LanMessenger.Core.Discovery;
@@ -28,6 +29,20 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
     private Task? _expiryLoop;
     private IReadOnlyList<string> _localAddresses = [];
     private int _stopped;
+    private PresenceStatus _selfStatus = PresenceStatus.Active;
+
+    /// <summary>The presence this node announces. A change is announced at once, without a restart.</summary>
+    public PresenceStatus SelfStatus
+    {
+        get => _selfStatus;
+        set
+        {
+            if (_selfStatus == value)
+                return;
+            _selfStatus = value;
+            _ = SendAsync("hello", null, CancellationToken.None);
+        }
+    }
 
     public UdpDiscoveryService(MessengerOptions options, PeerRegistry peers, LanKeyAuthenticator auth,
         NodeIdentity identity, ILogger<UdpDiscoveryService> logger)
@@ -142,19 +157,26 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
             ? new IPEndPoint(ip, options.DiscoveryPort)
             : null;
 
-    private DiscoveryAnnouncement CreateAnnouncement(string type) => new()
+    private DiscoveryAnnouncement CreateAnnouncement(string type)
     {
-        Type = type,
-        NodeId = _identity.NodeId,
-        UserName = _options.UserName,
-        HostName = PlatformInfo.HostName,
-        GroupName = _options.GroupName,
-        Os = PlatformInfo.OsName,
-        HubPort = _options.HubPort,
-        AppVersion = _options.AppVersion,
-        Addresses = _localAddresses,
-        TimestampUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-    };
+        var timestamp = _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds();
+        var status = PresenceStatusNames.ToWire(SelfStatus);
+        return new()
+        {
+            Type = type,
+            NodeId = _identity.NodeId,
+            UserName = _options.UserName,
+            HostName = PlatformInfo.HostName,
+            GroupName = _options.GroupName,
+            Os = PlatformInfo.OsName,
+            HubPort = _options.HubPort,
+            AppVersion = _options.AppVersion,
+            Addresses = _localAddresses,
+            TimestampUnix = timestamp,
+            Status = status,
+            StatusSignature = PresenceSigner.Sign(_auth.LanKey, _identity.NodeId, timestamp, status) ?? ""
+        };
+    }
 
     private async Task SendAnnouncementAsync(DiscoveryAnnouncement announcement,
         IEnumerable<IPEndPoint>? unicast, CancellationToken ct)
@@ -254,7 +276,8 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
                 AppVersion = packet.AppVersion,
                 Addresses = addresses,
                 LastSeenUtc = _options.TimeProvider.GetUtcNow(),
-                ClockSkewSeconds = packet.TimestampUnix - _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds()
+                ClockSkewSeconds = packet.TimestampUnix - _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds(),
+                Status = PresenceStatusNames.FromWire(packet.Status)
             };
 
             _peers.Upsert(peer);

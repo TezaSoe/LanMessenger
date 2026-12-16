@@ -14,6 +14,18 @@ public sealed class MessengerOptions
     public bool ShowMessagePopups { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
 
+    /// <summary>
+    /// How the user picks their presence: Automatic (Active, Idle after five minutes without
+    /// computer input) or a fixed status that never gets overridden.
+    /// </summary>
+    public Presence.PresenceMode PresenceMode { get; set; } = Presence.PresenceMode.Automatic;
+
+    /// <summary>Idle after this long without keyboard or mouse input on the whole computer.</summary>
+    public TimeSpan IdleAfter { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Where idle time comes from; tests supply a fake. Null means unavailable, so Active.</summary>
+    public Presence.IIdleTimeSource? IdleTimeSource { get; set; }
+
     /// <summary>Extra hosts probed by discovery (used for manual peers and tests).</summary>
     public List<string> UnicastTargets { get; } = [];
 

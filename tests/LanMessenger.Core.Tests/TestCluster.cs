@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using LanMessenger.Core;
 using LanMessenger.Core.Hosting;
+using LanMessenger.Core.Presence;
 using LanMessenger.Core.Storage;
 
 namespace LanMessenger.Core.Tests;
@@ -56,7 +57,7 @@ public sealed class TestCluster : IAsyncDisposable
     public async Task<MessengerNode> AddNodeAsync(string name, int hubPort, int discoveryPort,
         IEnumerable<MessengerNode>? peers = null, string? lanKey = null, string? dataDir = null,
         TimeProvider? timeProvider = null, IMessageStore? messageStore = null,
-        TimeSpan? heartbeatInterval = null)
+        TimeSpan? heartbeatInterval = null, IIdleTimeSource? idleTimeSource = null)
     {
         var options = new MessengerOptions
         {
@@ -73,7 +74,8 @@ public sealed class TestCluster : IAsyncDisposable
             ConnectTimeout = TimeSpan.FromSeconds(30),
             LanKey = lanKey,
             AppVersion = "test",
-            TimeProvider = timeProvider ?? TimeProvider.System
+            TimeProvider = timeProvider ?? TimeProvider.System,
+            IdleTimeSource = idleTimeSource
         };
         foreach (var peer in peers ?? [])
             options.UnicastTargets.Add($"127.0.0.1:{peer.Options.DiscoveryPort}");

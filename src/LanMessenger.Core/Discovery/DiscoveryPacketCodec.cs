@@ -16,6 +16,16 @@ public sealed record DiscoveryAnnouncement
     public IReadOnlyList<string> Addresses { get; init; } = [];
     public long TimestampUnix { get; init; }
     public string Signature { get; init; } = "";
+
+    /// <summary>
+    /// Optional presence status wire name (null/unknown = Active). It is NOT part of the canonical
+    /// signature text, so an older version with a LAN key still accepts the packet; it carries its
+    /// own signature bound to the node id and the timestamp.
+    /// </summary>
+    public string? Status { get; init; }
+
+    /// <summary>Signature over the status alone (see PresenceSigner); empty when there is no status.</summary>
+    public string StatusSignature { get; init; } = "";
 }
 
 public static class DiscoveryPacketCodec
@@ -44,7 +54,14 @@ public static class DiscoveryPacketCodec
             if (!auth.Verify(Canonical(parsed), parsed.Signature))
                 return false;
 
-            announcement = parsed;
+            // The status is signed on its own, bound to node id and timestamp. With a LAN key, a
+            // wrong status signature drops the status (the announcement itself still passes).
+            if (parsed.Status is not null &&
+                !Presence.PresenceSigner.Verify(auth.LanKey, parsed.NodeId, parsed.TimestampUnix,
+                    parsed.Status, parsed.StatusSignature))
+                announcement = parsed with { Status = null, StatusSignature = "" };
+            else
+                announcement = parsed;
             return true;
         }
         catch (JsonException)
@@ -53,7 +70,7 @@ public static class DiscoveryPacketCodec
         }
     }
 
-    private static string Canonical(DiscoveryAnnouncement a) =>
+    internal static string Canonical(DiscoveryAnnouncement a) =>
         JsonSerializer.Serialize(new[]
         {
             a.Type,

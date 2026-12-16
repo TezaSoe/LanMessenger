@@ -20,9 +20,16 @@ internet request is the optional GitHub update check in Help → About).
 ## Discovery
 
 Nodes announce themselves with a UDP packet on port 24700 containing node id, display name, host name,
-OS, app version, group name, hub port and their IPv4 addresses. Replies are unicast back to the
+OS, app version, group name, hub port, their IPv4 addresses and their presence status (Active, Idle
+or Busy; Automatic resolves to Active or Idle locally). Replies are unicast back to the
 sender. Link-local (169.254.x.x) and tunnel addresses are excluded and an address inside one of this
 machine's own subnets is preferred, so a machine with a VPN can still be reached.
+
+Every announcement and heartbeat carries the current status. With a LAN key set, the status is
+signed together with the node id and the packet timestamp (HMAC-SHA-256); an announcement with no
+status, an unknown status value, or a missing or wrong signature counts as Active on the receiving
+side, so a peer can never be shown as Busy or Idle without a valid report. Without a LAN key there
+is no signature and the reported status travels as sent.
 
 When broadcast is blocked (guest Wi-Fi, some corporate networks) add peers under **Settings → Manual
 peers**. Each entry is an address, optionally followed by that peer's discovery (UDP) port

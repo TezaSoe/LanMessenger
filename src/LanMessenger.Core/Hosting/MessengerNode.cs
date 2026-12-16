@@ -62,7 +62,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     }
 
     public MessengerOptions Options { get; }
-    public PeerInfo Self { get; }
+    public PeerInfo Self { get; private set; }
     public PeerRegistry Peers { get; }
     public NodeEvents Events { get; }
     public HubConnectionPool Connections { get; }
@@ -96,6 +96,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         stored.HubPort = options.HubPort;
         stored.DiscoveryPort = options.DiscoveryPort;
         stored.LanKey = options.LanKey;
+        stored.DownloadDirectory ??= options.DownloadDirectory;
+        options.PresenceMode = stored.PresenceMode;
 
         var authenticator = new LanKeyAuthenticator(options.LanKey);
         var events = new NodeEvents();
@@ -200,6 +202,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         };
 
         await discovery.StartAsync(ct).ConfigureAwait(false);
+        await node.SetPresenceModeAsync(options.PresenceMode, saveSettings: false, ct).ConfigureAwait(false);
+        node.StartPresenceWatcher();
         return node;
     }
 
@@ -289,6 +293,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public Task RejectFileOfferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.RejectAsync(transferId, ct);
 
+    public Task SetPresenceModeAsync(Presence.PresenceMode mode, CancellationToken ct = default) =>
+        SetPresenceModeAsync(mode, saveSettings: true, ct);
+
     public Task ResumeTransferAsync(Guid transferId, CancellationToken ct = default) =>
         Transfers.ResumeAsync(transferId, ct);
 
@@ -318,6 +325,76 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         Options.OfferLifetime = settings.OfferLifetimeHours <= 0
             ? Timeout.InfiniteTimeSpan
             : TimeSpan.FromHours(settings.OfferLifetimeHours);
+        await SetPresenceModeAsync(settings.PresenceMode, saveSettings: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets how the user's own presence is picked: Automatic (Active, Idle after the configured time
+    /// without computer input) or a fixed status that is never overridden. Saves and announces the
+    /// change at once, without a restart.
+    /// </summary>
+    public async Task SetPresenceModeAsync(Presence.PresenceMode mode, bool saveSettings,
+        CancellationToken ct = default)
+    {
+        Options.PresenceMode = mode;
+        _presenceOverride = mode switch
+        {
+            Presence.PresenceMode.Active => Presence.PresenceStatus.Active,
+            Presence.PresenceMode.Busy => Presence.PresenceStatus.Busy,
+            Presence.PresenceMode.Idle => Presence.PresenceStatus.Idle,
+            _ => null
+        };
+        ApplyPresence();
+        if (saveSettings)
+        {
+            Settings.PresenceMode = mode;
+            await SettingsStore.SaveAsync(Settings, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The presence the user picked in the UI; tests can read it back.</summary>
+    public Presence.PresenceMode PresenceMode => Options.PresenceMode;
+
+    /// <summary>Recomputes the announced status from the mode and, for Automatic, the idle time.</summary>
+    private void ApplyPresence()
+    {
+        lock (_presenceGate)
+        {
+            double? idle = null;
+            try { idle = Options.IdleTimeSource?.GetSecondsSinceLastInput(); }
+            catch { /* no idle time from this system: stay Active, and never stop the start */ }
+            var automatic = idle is double seconds && seconds >= Options.IdleAfter.TotalSeconds
+                ? Presence.PresenceStatus.Idle
+                : Presence.PresenceStatus.Active;
+            // Automatic: Active, and Idle after the configured time without input. Where the idle
+            // time is not available (Linux, or an OS error) the node stays Active. A manual status
+            // never reaches this branch, so it is never overridden.
+            var status = _presenceOverride ?? automatic;
+
+            if (Discovery.SelfStatus == status)
+                return;
+            Self = Self with { Status = status };
+            Discovery.SelfStatus = status;
+            try { SelfStatusChanged?.Invoke(this, EventArgs.Empty); }
+            catch { /* a UI listener must not break presence */ }
+        }
+    }
+
+    public event EventHandler? SelfStatusChanged;
+
+    private readonly Lock _presenceGate = new();
+    private Presence.PresenceStatus? _presenceOverride;
+    private ITimer? _presenceTimer;
+
+    private void StartPresenceWatcher()
+    {
+        // Recompute more often than the idle threshold so a return to Active is seen within a few
+        // seconds of new input, and so going Idle does not wait for the next heartbeat.
+        _presenceTimer = Options.TimeProvider.CreateTimer(_ =>
+        {
+            try { ApplyPresence(); }
+            catch { /* status is only information; a failed recompute keeps the last one */ }
+        }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
     }
 
     public async Task StopAsync()
@@ -325,6 +402,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         if (_stopped)
             return;
         _stopped = true;
+        _presenceTimer?.Dispose();
 
         // Deterministic quit: discovery first (timers stopped, one bounded BYE), then the message
         // and transfer services, then the hub host. Each step is logged so a slow or racing quit

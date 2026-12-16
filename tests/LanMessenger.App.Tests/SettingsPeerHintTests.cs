@@ -240,5 +240,7 @@ public class SettingsPeerHintTests
             Saved = settings;
             return Task.CompletedTask;
         }
+
+        public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

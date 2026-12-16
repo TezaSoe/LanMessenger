@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Microsoft.Extensions.Logging;
 using LanMessenger.App.Services;
+using LanMessenger.Core.Presence;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
 using LanMessenger.Core;
@@ -87,6 +88,8 @@ public partial class App : Application
                 EnableBroadcast = settings.EnableBroadcast,
                 ShowMessagePopups = settings.ShowMessagePopups,
                 MinimizeToTray = settings.MinimizeToTray,
+                PresenceMode = settings.PresenceMode,
+                IdleTimeSource = new SystemIdleTimeSource(),
                 OfferLifetime = settings.OfferLifetimeHours <= 0
                     ? Timeout.InfiniteTimeSpan
                     : TimeSpan.FromHours(settings.OfferLifetimeHours),
@@ -311,8 +314,11 @@ public partial class App : Application
             var result = await new Core.Updates.UpdateChecker(http, AppInfo.RepositoryUrl)
                 .CheckAsync(AppInfo.Version).ConfigureAwait(false);
 
-            settings.LastUpdateCheckUtc = now;
-            await store.SaveAsync(settings).ConfigureAwait(false);
+            // The settings in use, not the copy read at startup: a status or setting changed while the
+            // check was running must not be written back to its old value.
+            var current = viewModel.Chat.Settings;
+            current.LastUpdateCheckUtc = now;
+            await store.SaveAsync(current).ConfigureAwait(false);
 
             if (result.HasUpdate && result.LatestVersion is { } latest)
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => viewModel.ReportUpdateAvailable(latest));

@@ -175,6 +175,8 @@ public class VersionDisplayTests
 
         public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) =>
             store.SaveAsync(settings, ct);
+
+        public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
     }
 
     private sealed class FakeChat : IChatService
@@ -227,5 +229,6 @@ public class VersionDisplayTests
         public void CancelTransfer(Guid transferId) { }
         public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

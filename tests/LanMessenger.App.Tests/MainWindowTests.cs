@@ -1149,6 +1149,303 @@ public class MainWindowTests
         Assert.False(FindButton(window, "TransferResumeButton")?.IsVisible ?? false);
     }
 
+    [AvaloniaFact]
+    public void Emoji_insert_at_caret_replace_selection_and_undo_as_one_step()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = CreateWindow(vm);
+        var box = window.FindControl<TextBox>("ComposeBox")!;
+
+        box.Text = "Hello world";
+        box.CaretIndex = 5;
+        MainWindow.InsertEmojiAtCaret(box, "😀");
+        Assert.Equal("Hello😀 world", box.Text);
+        Assert.Equal(7, box.CaretIndex);
+        Assert.True(box.CanUndo);
+        box.Undo();
+        Assert.Equal("Hello world", box.Text);
+
+        box.Text = "Hello world";
+        box.SelectionStart = 0;
+        box.SelectionEnd = 5;
+        MainWindow.InsertEmojiAtCaret(box, "👨‍👩‍👧‍👦");
+        Assert.Equal("👨‍👩‍👧‍👦 world", box.Text);
+        Assert.Equal("👨‍👩‍👧‍👦".Length, box.CaretIndex);
+        box.Undo();
+        Assert.Equal("Hello world", box.Text);
+    }
+
+    [AvaloniaFact]
+    public void Emoji_picker_buttons_insert_into_the_compose_box()
+    {
+        var data = Directory.CreateTempSubdirectory("lm-emoji-");
+        try
+        {
+            var chat = new RecordingChat();
+            using var _ = chat;
+            var vm = CreateViewModel(chat);
+            var window = new MainWindow(dataFolder: data.FullName) { Width = 900, Height = 600, DataContext = vm };
+            window.AttachViewModel(vm);
+            window.Show();
+            Pump();
+            var box = window.FindControl<TextBox>("ComposeBox")!;
+            box.Text = "Hi ";
+            box.CaretIndex = 3;
+            var emojiButton = window.FindControl<Button>("EmojiButton")!;
+            var flyout = Assert.IsType<Flyout>(emojiButton.Flyout);
+            flyout.ShowAt(emojiButton);
+            Pump();
+            var border = Assert.IsType<Border>(flyout.Content);
+            var scroll = Assert.IsType<ScrollViewer>(border.Child);
+            var picker = Assert.IsType<StackPanel>(scroll.Content);
+            var firstRow = picker.Children.OfType<StackPanel>().FirstOrDefault();
+            Assert.NotNull(firstRow);
+            var wrap = Assert.IsType<WrapPanel>(Assert.Single(firstRow!.Children));
+            var firstEmoji = wrap.Children.OfType<Button>().FirstOrDefault();
+            Assert.NotNull(firstEmoji);
+            var before = box.Text;
+            // Clicking a catalog button inserts its emoji and leaves the flyout open.
+            firstEmoji!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var glyph = Assert.IsType<string>(firstEmoji.Content);
+            Assert.Equal(before + glyph, box.Text);
+            Assert.True(flyout.IsOpen);
+            Assert.Equal(box.CaretIndex, before.Length + glyph.Length);
+            flyout.Hide();
+        }
+        finally
+        {
+            data.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Emoji_go_through_send_search_and_export_unchanged()
+    {
+        var chat = new RecordingChat { SaveSentMessages = true };
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        const string text = "Hi 👨‍👩‍👧‍👦 and 🇩🇪 and 👍🏽!";
+        vm.ComposeText = text;
+        await vm.SendCommand.ExecuteAsync(null);
+        Pump();
+        Assert.Equal("", vm.ComposeText);
+        var sent = Assert.Single(vm.Timeline.OfType<MessageViewModel>());
+        Assert.Equal(text, sent.Text);
+
+        vm.SearchText = "👨‍👩‍👧‍👦";
+        await vm.SearchCommand.ExecuteAsync(null);
+        Pump();
+        var hit = Assert.Single(vm.Timeline.OfType<MessageViewModel>());
+        Assert.Equal(text, hit.Text);
+
+        var export = await vm.BuildExportAsync(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1),
+            csv: true);
+        Assert.Contains(text, export);
+        var plain = await vm.BuildExportAsync(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1),
+            csv: false);
+        Assert.Contains(text, plain);
+    }
+
+    [AvaloniaFact]
+    public async Task Status_dots_follow_peers_self_and_settings()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = CreateWindow(vm);
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        Assert.Equal("Active", vm.SelfStatusName);
+        Assert.Equal("Active", vm.SelectedPeer.StatusName);
+        Assert.Equal("Active", vm.ConversationStatusName);
+
+        chat.UpdatePeerStatus("node-a", LanMessenger.Core.Presence.PresenceStatus.Busy);
+        Pump();
+        Assert.Equal("Busy", vm.SelectedPeer.StatusName);
+        Assert.Equal("Busy", vm.ConversationStatusName);
+        Assert.False(ReferenceEquals(vm.SelfStatusBrush, vm.SelectedPeer.StatusBrush));
+
+        await vm.SetSelfPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode.Idle);
+        Pump();
+        Assert.Equal(LanMessenger.Core.Presence.PresenceMode.Idle, chat.PresenceMode);
+        Assert.Equal("Idle", vm.SelfStatusName);
+        var button = window.FindControl<Button>("SelfStatusButton")!;
+        Assert.Equal("Idle", Avalonia.Automation.AutomationProperties.GetName(button));
+
+        chat.UpdatePeerStatus("node-a", LanMessenger.Core.Presence.PresenceStatus.Active);
+        Pump();
+        Assert.Equal("Active", vm.ConversationStatusName);
+
+        // The settings window's status choice writes the same setting and clears a header pick.
+        await vm.SetSelfPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode.Busy);
+        var settings = new SettingsViewModel(chat, chat.Settings, null);
+        settings.PresenceMode = "Automatic";
+        Assert.True(await settings.SaveAsync());
+        Pump();
+        Assert.Equal(LanMessenger.Core.Presence.PresenceMode.Automatic, chat.PresenceMode);
+        Assert.Equal("Active", vm.SelfStatusName);
+    }
+
+    [AvaloniaFact]
+    public void The_menu_beside_the_own_name_sets_the_status()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = CreateWindow(vm);
+        var button = window.FindControl<Button>("SelfStatusButton")!;
+        // Menu items only react to clicks inside a menu; in a plain flyout they were dead.
+        var menu = Assert.IsType<MenuFlyout>(button.Flyout);
+        var items = menu.Items.OfType<MenuItem>().ToList();
+        Assert.Equal("Automatic,Active,Busy,Idle", string.Join(',', items.Select(i => i.Header)));
+
+        items[2].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Pump();
+
+        Assert.Equal(LanMessenger.Core.Presence.PresenceMode.Busy, chat.PresenceMode);
+        Assert.Equal("Busy", vm.SelfStatusName);
+    }
+
+    [AvaloniaFact]
+    public void Escape_in_the_message_box_closes_the_emoji_picker()
+    {
+        var data = Directory.CreateTempSubdirectory("lm-emoji-");
+        try
+        {
+            var chat = new RecordingChat();
+            using var _ = chat;
+            var vm = CreateViewModel(chat);
+            var window = new MainWindow(dataFolder: data.FullName) { Width = 900, Height = 600, DataContext = vm };
+            window.AttachViewModel(vm);
+            window.Show();
+            Pump();
+            var button = window.FindControl<Button>("EmojiButton")!;
+            var box = window.FindControl<TextBox>("ComposeBox")!;
+            button.Flyout!.ShowAt(button);
+            Pump();
+            Assert.True(button.Flyout.IsOpen);
+
+            box.RaiseEvent(new Avalonia.Input.KeyEventArgs
+            {
+                RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Avalonia.Input.Key.Escape,
+                Source = box
+            });
+            Pump();
+
+            Assert.False(button.Flyout.IsOpen);
+        }
+        finally
+        {
+            data.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void The_peer_dot_stays_visible_beside_a_long_name_and_an_unread_badge()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = new MainWindow { Width = 820, Height = 560, DataContext = vm };
+        window.AttachViewModel(vm);
+        window.Show();
+        Pump();
+        // Nobody is selected, so there is nobody whose status the title could show.
+        Assert.False(window.FindControl<Avalonia.Controls.Shapes.Ellipse>("ConversationStatusDot")!.IsVisible);
+
+        chat.Join("node-a", new string('W', 120));
+        Pump();
+        vm.Peers.Single().Unread = 120;
+        Pump();
+
+        var dot = Assert.Single(window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(),
+            e => e.Classes.Contains("peerStatus"));
+        var right = dot.TranslatePoint(new Point(dot.Bounds.Width, 0), window)!.Value.X;
+        Assert.True(dot.Bounds.Width >= 10);
+        // The peer list is 270 wide and the badge needs at least 20 of it.
+        Assert.True(right <= 250, $"the dot ends at {right}");
+    }
+
+    [AvaloniaFact]
+    public void Very_long_self_name_keeps_the_status_dot_in_view()
+    {
+        var chat = new RecordingChat(new string('W', 120));
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        var window = new MainWindow { Width = 820, Height = 560, DataContext = vm };
+        window.AttachViewModel(vm);
+        window.Show();
+        Pump();
+        var name = window.FindControl<TextBlock>("SelfNameText")!;
+        var button = window.FindControl<Button>("SelfStatusButton")!;
+        Assert.True(name.Bounds.Width > 0);
+        Assert.True(name.Bounds.Width <= 191);
+        Assert.True(button.Bounds.Width > 0);
+        Assert.True(button.Bounds.Height > 0);
+        var nameOrigin = name.TranslatePoint(new Point(0, 0), window);
+        var buttonOrigin = button.TranslatePoint(new Point(0, 0), window);
+        Assert.NotNull(nameOrigin);
+        Assert.NotNull(buttonOrigin);
+        Assert.True(buttonOrigin!.Value.X + button.Bounds.Width <= window.ClientSize.Width);
+        Assert.True(buttonOrigin.Value.X >= nameOrigin!.Value.X + name.Bounds.Width - 1);
+        var ellipse = button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().FirstOrDefault();
+        Assert.NotNull(ellipse);
+        Assert.True(ellipse!.Bounds.Width > 0 && ellipse.Bounds.Height > 0);
+    }
+
+    [AvaloniaFact]
+    public void Header_and_compose_row_fit_at_the_minimum_width_820()
+    {
+        var chat = new RecordingChat();
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        var window = new MainWindow { Width = 820, Height = 560, DataContext = vm };
+        window.AttachViewModel(vm);
+        window.Show();
+        Pump();
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+
+        var box = window.FindControl<TextBox>("ComposeBox")!;
+        var emoji = window.FindControl<Button>("EmojiButton")!;
+        var send = window.FindControl<Button>("SendButton")!;
+        var boxOrigin = box.TranslatePoint(new Point(0, 0), window)!.Value;
+        var emojiOrigin = emoji.TranslatePoint(new Point(0, 0), window)!.Value;
+        var sendOrigin = send.TranslatePoint(new Point(0, 0), window)!.Value;
+
+        Assert.True(box.Bounds.Width >= 120, $"message box width {box.Bounds.Width}");
+        Assert.True(send.Bounds.Width >= 72, $"send button width {send.Bounds.Width}");
+        Assert.True(emoji.Bounds.Width >= 30, $"emoji button width {emoji.Bounds.Width}");
+        Assert.True(boxOrigin.X >= 0);
+        Assert.True(boxOrigin.X + box.Bounds.Width <= emojiOrigin.X + 1);
+        Assert.True(emojiOrigin.X + emoji.Bounds.Width <= sendOrigin.X + 1);
+        Assert.True(sendOrigin.X + send.Bounds.Width <= window.ClientSize.Width + 1);
+        Assert.True(sendOrigin.Y + send.Bounds.Height <= window.ClientSize.Height + 1);
+
+        // The header with self name, status, search, and actions also stays inside the window.
+        foreach (var name in new[] { "SelfNameText", "SelfStatusButton", "SearchBox", "SettingsButton" })
+            if (window.FindControl<Control>(name) is { IsVisible: true } control)
+            {
+                var origin = control.TranslatePoint(new Point(0, 0), window);
+                Assert.NotNull(origin);
+                Assert.True(origin!.Value.X >= -1);
+                Assert.True(origin.Value.X + control.Bounds.Width <= window.ClientSize.Width + 1,
+                    $"{name} overflows the header");
+            }
+    }
+
     private static MainWindow CreateWindow(MainViewModel vm)
     {
         var window = new MainWindow { Width = 700, Height = 480, DataContext = vm };
@@ -1463,17 +1760,44 @@ public class MainWindowTests
 
     private sealed class RecordingChat : IChatService, IDisposable
     {
-        public PeerInfo Self { get; } = new()
+        public RecordingChat(string selfName = "Me")
         {
-            NodeId = "self",
-            UserName = "Me",
-            HostName = "host",
-            AppVersion = "1.0"
-        };
+            Self = new PeerInfo
+            {
+                NodeId = "self",
+                UserName = selfName,
+                HostName = "host",
+                AppVersion = "1.0"
+            };
+        }
+
+        public PeerInfo Self { get; private set; }
 
         public PeerRegistry Peers { get; } = new() { Self = null };
 
-        public AppSettings Settings { get; } = new();
+        public AppSettings Settings { get; private set; } = new();
+
+        public LanMessenger.Core.Presence.PresenceMode? PresenceMode { get; private set; }
+
+        public event EventHandler? SelfStatusChanged;
+
+        public void RaiseSelfStatus(LanMessenger.Core.Presence.PresenceStatus status)
+        {
+            Self = Self with { Status = status };
+            SelfStatusChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        private readonly Dictionary<string, PeerInfo> _knownPeers = [];
+
+        public void UpdatePeerStatus(string nodeId, LanMessenger.Core.Presence.PresenceStatus status)
+        {
+            var peer = _knownPeers.TryGetValue(nodeId, out var known)
+                ? known
+                : new PeerInfo { NodeId = nodeId, UserName = nodeId, HostName = nodeId };
+            peer = peer with { Status = status };
+            _knownPeers[nodeId] = peer;
+            PeerChanged?.Invoke(this, new PeerChange(peer, Removed: false, IsNew: false));
+        }
 
         public List<string> MarkedRead { get; } = [];
 
@@ -1490,15 +1814,19 @@ public class MainWindowTests
 #pragma warning restore CS0067
         public event EventHandler<TransferProgress>? TransferProgressChanged;
 
-        public void Join(string nodeId, string userName) =>
-            PeerChanged?.Invoke(this, new PeerChange(new PeerInfo
+        public void Join(string nodeId, string userName)
+        {
+            var peer = new PeerInfo
             {
                 NodeId = nodeId,
                 UserName = userName,
                 HostName = nodeId,
                 AppVersion = "1.0",
                 LastSeenUtc = DateTimeOffset.UtcNow
-            }, Removed: false, IsNew: true));
+            };
+            _knownPeers[nodeId] = peer;
+            PeerChanged?.Invoke(this, new PeerChange(peer, Removed: false, IsNew: true));
+        }
 
         public void Deliver(ChatMessage message)
         {
@@ -1594,9 +1922,34 @@ public class MainWindowTests
             return Task.CompletedTask;
         }
 
+        public bool SaveSentMessages { get; set; }
+
         public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-            CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
-            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            CancellationToken ct = default, DateTimeOffset? sentUtc = null)
+        {
+            if (!SaveSentMessages)
+                return Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+            var sent = peerNodeIds.Select(peerNodeId => new ChatMessage
+            {
+                Id = Guid.NewGuid(),
+                LocalNodeId = Self.NodeId,
+                PeerNodeId = peerNodeId,
+                PeerName = Peers.Find(peerNodeId)?.UserName ?? peerNodeId,
+                Text = text,
+                TimestampUtc = sentUtc ?? DateTimeOffset.UtcNow,
+                State = MessageState.Delivered,
+                IsIncoming = false
+            }).ToList();
+            _history.AddRange(sent);
+            return Task.FromResult<IReadOnlyList<ChatMessage>>(sent);
+        }
+
+        public Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null,
+            int limit = 200, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>(
+                _history.Where(m => (peerNodeId is null || m.PeerNodeId == peerNodeId) &&
+                                    m.Text.Contains(query, StringComparison.Ordinal))
+                    .OrderByDescending(m => m.TimestampUtc).Take(limit).ToList());
 
         public Task<IReadOnlyList<ChatMessage>> GetConversationPageAsync(string peerNodeId, DateTimeOffset before,
             int limit, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<ChatMessage>>(
@@ -1623,7 +1976,26 @@ public class MainWindowTests
         public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
         public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
+        {
+            Settings = settings;
+            return SetPresenceModeAsync(settings.PresenceMode, ct);
+        }
+
+        public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode,
+            CancellationToken ct = default)
+        {
+            PresenceMode = mode;
+            var status = mode switch
+            {
+                LanMessenger.Core.Presence.PresenceMode.Busy => LanMessenger.Core.Presence.PresenceStatus.Busy,
+                LanMessenger.Core.Presence.PresenceMode.Idle => LanMessenger.Core.Presence.PresenceStatus.Idle,
+                _ => LanMessenger.Core.Presence.PresenceStatus.Active
+            };
+            Self = Self with { Status = status };
+            SelfStatusChanged?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
 
         public void Dispose() { }
     }
@@ -1727,6 +2099,7 @@ public class MainWindowTests
         public void CancelTransfer(Guid transferId) { }
         public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) => Task.CompletedTask;
         public Task SaveSettingsAsync(LanMessenger.Core.AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+        public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
     }
 
     [AvaloniaFact]
