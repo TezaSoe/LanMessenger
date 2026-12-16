@@ -5,10 +5,13 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using LanMessenger.Core.Emoji;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using LanMessenger.App.Services;
 using LanMessenger.App.ViewModels;
+using LanMessenger.Core.Presence;
+using Presence = LanMessenger.Core.Presence;
 
 namespace LanMessenger.App.Views;
 
@@ -26,15 +29,137 @@ public partial class MainWindow : Window
     {
     }
 
-    public MainWindow(LanMessenger.Core.Startup.IStartupRegistrar? startup = null)
+    public MainWindow(LanMessenger.Core.Startup.IStartupRegistrar? startup = null, string? dataFolder = null)
     {
         _startup = startup;
+        _dataFolder = dataFolder ?? AppInfo.DataFolder;
         InitializeComponent();
         Activated += (_, _) => _viewModel?.SetWindowActive(true);
         Deactivated += (_, _) => _viewModel?.SetWindowActive(false);
         ExportFrom.SelectedDate = DateTimeOffset.Now.AddDays(-30);
         ExportTo.SelectedDate = DateTimeOffset.Now;
         AddHandler(KeyDownEvent, OnPasteFiles, RoutingStrategies.Tunnel);
+        BuildEmojiPicker();
+    }
+
+    private readonly string _dataFolder;
+    private RecentEmojiStore? _recentEmoji;
+    private bool _emojiFlyoutHooked;
+
+    /// <summary>
+    /// Fills the emoji flyout: a Recent row of the last used emoji followed by the categories. Emoji
+    /// are drawn as text with the system's emoji font. Clicks insert through
+    /// <see cref="InsertEmojiAtCaret"/> and leave the flyout open; Escape or a click outside closes it
+    /// and returns the focus to the message box (a flyout with ShowMode Standard does that for us).
+    /// </summary>
+    internal void BuildEmojiPicker()
+    {
+        var flyout = this.FindControl<Button>("EmojiButton")?.Flyout as Flyout;
+        var panel = ((flyout?.Content as Border)?.Child as ScrollViewer)?.Content as StackPanel;
+        if (panel is null || flyout is null)
+            return;
+
+        _recentEmoji = new RecentEmojiStore(_dataFolder);
+        panel.Children.Clear();
+        var recent = _recentEmoji.LoadAsync().GetAwaiter().GetResult();
+        if (recent.Count > 0)
+        {
+            var header = new TextBlock
+            {
+                Text = "Recent",
+                FontWeight = Avalonia.Media.FontWeight.SemiBold,
+                FontSize = 11,
+                Opacity = 0.7
+            };
+            panel.Children.Add(header);
+            panel.Children.Add(EmojiRow(recent));
+        }
+
+        foreach (var (category, emoji) in EmojiCatalog.Categories)
+        {
+            var header = new TextBlock
+            {
+                Text = category,
+                FontWeight = Avalonia.Media.FontWeight.SemiBold,
+                FontSize = 11,
+                Opacity = 0.7
+            };
+            panel.Children.Add(header);
+            panel.Children.Add(EmojiRow(emoji));
+        }
+
+        if (_emojiFlyoutHooked)
+            return;
+        _emojiFlyoutHooked = true;
+        flyout.Opened += (_, _) =>
+        {
+            var box = this.FindControl<TextBox>("ComposeBox");
+            _ = box?.Focus();
+        };
+        // Escape or a click outside closed it: typing continues in the message box.
+        flyout.Closed += (_, _) =>
+        {
+            var box = this.FindControl<TextBox>("ComposeBox");
+            _ = box?.Focus();
+        };
+    }
+
+    private StackPanel EmojiRow(IReadOnlyList<string> emoji)
+    {
+        var wrap = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+        var row = new StackPanel { Spacing = 2 };
+        row.Children.Add(wrap);
+        foreach (var item in emoji)
+        {
+            var button = new Button
+            {
+                Content = item,
+                FontSize = 20,
+                Padding = new Thickness(2),
+                MinWidth = 36,
+                MinHeight = 32,
+                Background = Avalonia.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0)
+            };
+            button.Click += (_, _) =>
+            {
+                var box = this.FindControl<TextBox>("ComposeBox");
+                if (box is null)
+                    return;
+                InsertEmojiAtCaret(box, item);
+                _ = TrackRecentEmojiAsync(item);
+            };
+            wrap.Children.Add(button);
+        }
+
+        return row;
+    }
+
+    private async Task TrackRecentEmojiAsync(string emoji)
+    {
+        if (_recentEmoji is null)
+            return;
+        await _recentEmoji.AddAsync(emoji).ConfigureAwait(false);
+        // Rebuild so the Recent row follows the newest pick.
+        await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(BuildEmojiPicker);
+    }
+
+    /// <summary>
+    /// Inserts an emoji as one text edit: it replaces the selection when there is one, otherwise it
+    /// goes in at the caret, and the rest of the draft is kept. Because the edit goes through the
+    /// TextBox's own text machine, it can be undone with Ctrl+Z together with typed text.
+    /// </summary>
+    internal static void InsertEmojiAtCaret(TextBox box, string emoji)
+    {
+        box.Focus();
+        // Route it through the TextBox's text input path: it replaces the selection, inserts at the
+        // caret and records one undo step.
+        box.RaiseEvent(new TextInputEventArgs
+        {
+            RoutedEvent = InputElement.TextInputEvent,
+            Text = emoji,
+            Source = box
+        });
     }
 
     /// <summary>
@@ -359,6 +484,7 @@ public partial class MainWindow : Window
         {
             var window = new SettingsWindow(_viewModel.Chat, _viewModel.Settings, _startup);
             await window.ShowDialog(this);
+            _viewModel.RefreshSelfStatus();
         });
     }
 
@@ -481,9 +607,23 @@ public partial class MainWindow : Window
             await clipboard.SetTextAsync(text);
     }
 
-    public void ShowStartupError(Exception exception, int? port = null)
+    /// <summary>A click on the presence menu beside the user's own name sets the mode at once.</summary>
+    private async void OnPresenceModeClick(object? sender, RoutedEventArgs e)
     {
-        Title = "LAN Messenger — start failed";
+        if (sender is not MenuItem { Tag: string tag } || _viewModel is null)
+            return;
+        var mode = tag switch
+        {
+            "Active" => Presence.PresenceMode.Active,
+            "Busy" => Presence.PresenceMode.Busy,
+            "Idle" => Presence.PresenceMode.Idle,
+            _ => Presence.PresenceMode.Automatic
+        };
+        await _viewModel.SetSelfPresenceModeAsync(mode);
+    }
+
+    public void ShowStartupError(Exception exception, int? port = null)
+    {        Title = "LAN Messenger — start failed";
         Content = new ScrollViewer
         {
             Padding = new Avalonia.Thickness(20),

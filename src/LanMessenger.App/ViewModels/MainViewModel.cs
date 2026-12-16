@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LanMessenger.App.Services;
 using LanMessenger.Core;
+using Presence = LanMessenger.Core.Presence;
 using LanMessenger.Core.Hosting;
 using LanMessenger.Core.Hubs;
 using LanMessenger.Core.Models;
@@ -55,6 +56,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _chat.MessageStateChanged += OnMessageStateChanged;
         _chat.FileOfferReceived += OnFileOfferReceived;
         _chat.TransferProgressChanged += OnTransferProgressChanged;
+        _chat.SelfStatusChanged += (_, _) => OnUi(RefreshSelfStatus);
         NewMessages.OpenRequested += (_, nodeId) => OpenConversation(nodeId);
 
         Messages.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowEmptyConversation));
@@ -120,6 +122,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string SelfDetail => $"{_chat.Self.HostName} · {_chat.Self.Os}";
     public string Version => $"v{_chat.Self.AppVersion}";
 
+    /// <summary>The user's own presence, shown as a dot beside their name at the top left.</summary>
+    public Presence.PresenceStatus SelfStatus => _chat.Self.Status;
+
+    public string SelfStatusName => SelfStatus switch
+    {
+        Presence.PresenceStatus.Busy => "Busy",
+        Presence.PresenceStatus.Idle => "Idle",
+        _ => "Active"
+    };
+
+    public Avalonia.Media.IBrush SelfStatusBrush => SelfStatusName switch
+    {
+        "Busy" => Avalonia.Media.Brushes.IndianRed,
+        "Idle" => Avalonia.Media.Brushes.Goldenrod,
+        _ => Avalonia.Media.Brushes.ForestGreen
+    };
+
+    /// <summary>Recomputes the presence the mode resolves to and pushes it to the peers at once.</summary>
+    public async Task SetSelfPresenceModeAsync(Presence.PresenceMode mode)
+    {
+        await _chat.SetPresenceModeAsync(mode).ConfigureAwait(true);
+        OnUi(RefreshSelfStatus);
+    }
+
+    /// <summary>Raises the header dot properties after a status change from any source.</summary>
+    public void RefreshSelfStatus()
+    {
+        OnPropertyChanged(nameof(SelfStatus));
+        OnPropertyChanged(nameof(SelfStatusName));
+        OnPropertyChanged(nameof(SelfStatusBrush));
+    }
+
     public IReadOnlyList<string> PeerSortOptions { get; } = ["Name", "Host", "OS", "Unread"];
 
     [ObservableProperty]
@@ -165,6 +199,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public string SortDirectionGlyph => SortDescending ? "↓" : "↑";
 
     public string ConversationTitle => SelectedPeer?.Name ?? "Select a peer";
+
+    /// <summary>The selected peer's presence name for the title dot's accessible name.</summary>
+    public string ConversationStatusName => SelectedPeer?.StatusName ?? "Active";
+
+    public Avalonia.Media.IBrush ConversationStatusBrush => SelectedPeer?.StatusBrush
+        ?? Avalonia.Media.Brushes.ForestGreen;
     public bool HasConversation => SelectedPeer is not null;
     public bool HasPeers => Peers.Count > 0;
     public bool HasNoPeers => Peers.Count == 0;
@@ -492,6 +532,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ToLine));
             SendCommand.NotifyCanExecuteChanged();
         }
+        else if (e.PropertyName is nameof(PeerViewModel.Status) or nameof(PeerViewModel.StatusName)
+                     or nameof(PeerViewModel.StatusBrush))
+        {
+            if (ReferenceEquals(sender, SelectedPeer))
+            {
+                OnPropertyChanged(nameof(ConversationStatusName));
+                OnPropertyChanged(nameof(ConversationStatusBrush));
+            }
+        }
         else if (e.PropertyName == nameof(PeerViewModel.Unread) && PeerSort == "Unread")
             ApplyPeerSort();
     }
@@ -676,6 +725,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _lastSelectedPeer = value;
         RestoreDraft(value);
         OnPropertyChanged(nameof(ConversationTitle));
+        OnPropertyChanged(nameof(ConversationStatusName));
+        OnPropertyChanged(nameof(ConversationStatusBrush));
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));
         OnPropertyChanged(nameof(ToLine));

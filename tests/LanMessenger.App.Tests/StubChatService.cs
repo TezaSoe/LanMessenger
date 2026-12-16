@@ -83,4 +83,5 @@ internal sealed class StubChatService : IChatService
         Task.CompletedTask;
 
     public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+    public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
 }

@@ -25,5 +25,8 @@ public sealed record PeerInfo
     /// </summary>
     public long ClockSkewSeconds { get; init; }
 
+    /// <summary>Reported presence; a missing or unknown status counts as Active.</summary>
+    public Presence.PresenceStatus Status { get; init; } = Presence.PresenceStatus.Active;
+
     public string PrimaryAddress => Addresses.Count > 0 ? Addresses[0] : "";
 }

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using LanMessenger.Core.Models;
+using Presence = LanMessenger.Core.Presence;
 
 namespace LanMessenger.App.ViewModels;
 
@@ -28,6 +29,23 @@ public partial class PeerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(UnreadText))]
     private int _unread;
 
+    /// <summary>The peer's reported presence, shown as a dot after the name.</summary>
+    public Presence.PresenceStatus Status => Peer.Status;
+
+    public string StatusName => Peer.Status switch
+    {
+        Presence.PresenceStatus.Busy => "Busy",
+        Presence.PresenceStatus.Idle => "Idle",
+        _ => "Active"
+    };
+
+    public Avalonia.Media.IBrush StatusBrush => StatusName switch
+    {
+        "Busy" => Avalonia.Media.Brushes.IndianRed,
+        "Idle" => Avalonia.Media.Brushes.Goldenrod,
+        _ => Avalonia.Media.Brushes.ForestGreen
+    };
+
     public string NodeId => Peer.NodeId;
 
     /// <summary>The local nickname when there is one, otherwise the name the peer sent.</summary>
@@ -55,5 +73,8 @@ public partial class PeerViewModel : ObservableObject
         OnPropertyChanged(nameof(HostName));
         OnPropertyChanged(nameof(Os));
         OnPropertyChanged(nameof(Detail));
+        OnPropertyChanged(nameof(Status));
+        OnPropertyChanged(nameof(StatusName));
+        OnPropertyChanged(nameof(StatusBrush));
     }
 }

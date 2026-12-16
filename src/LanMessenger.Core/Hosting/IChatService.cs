@@ -18,6 +18,9 @@ public interface IChatService
     event EventHandler<FileOfferDto>? FileOfferReceived;
     event EventHandler<TransferProgress>? TransferProgressChanged;
 
+    /// <summary>The user's own reported presence changed (manual pick, automatic idle, or settings).</summary>
+    event EventHandler? SelfStatusChanged { add { } remove { } }
+
     /// <summary>
     /// Sends text to each peer. <paramref name="sentUtc"/> is the moment the user pressed Send, so the
     /// message keeps its place against the files of the same send; null means now.
@@ -98,4 +101,7 @@ public interface IChatService
     /// </summary>
     Task<bool> RetryFileOfferAsync(Guid transferId, CancellationToken ct = default) => Task.FromResult(false);
     Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default);
+
+    /// <summary>Sets the presence mode and announces the change to the peers at once.</summary>
+    Task SetPresenceModeAsync(Presence.PresenceMode mode, CancellationToken ct = default);
 }

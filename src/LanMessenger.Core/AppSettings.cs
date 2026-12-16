@@ -19,6 +19,9 @@ public sealed class AppSettings
     public int SettingsVersion { get; set; }
     public string? DownloadDirectory { get; set; }
     public string? LanKey { get; set; }
+    [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+    public LanMessenger.Core.Presence.PresenceMode PresenceMode { get; set; }
+        = LanMessenger.Core.Presence.PresenceMode.Automatic;
     public string Theme { get; set; } = "System";
     public bool EnableBroadcast { get; set; } = true;
     public bool ShowMessagePopups { get; set; } = true;
@@ -38,6 +41,7 @@ public sealed class AppSettings
         SettingsVersion = SettingsVersion,
         DownloadDirectory = DownloadDirectory,
         LanKey = LanKey,
+        PresenceMode = PresenceMode,
         Theme = Theme,
         EnableBroadcast = EnableBroadcast,
         ShowMessagePopups = ShowMessagePopups,

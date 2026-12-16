@@ -32,6 +32,24 @@ message offers **Retry**.
 New messages appear as items in the timeline; the view follows them when you are at the bottom and
 otherwise shows a **New messages ↓** indicator. Opening a conversation starts at the newest item.
 
+The **🙂** button beside **Send** opens an emoji picker grouped into Smileys, Gestures, Hearts,
+Animals, Food, Activities, Objects and Symbols, with a **Recent** row of the last 16 used emoji.
+Clicking an emoji inserts it at the caret or replaces the selection, keeps the rest of the draft, and
+leaves the picker open; `Ctrl+Z` undoes the insertion in one step. Joined emoji such as families,
+skin tones and flags are kept whole in previews, search and exports. The recent list is stored in
+`recent-emoji.json` in the data folder; a corrupt file starts the list empty without affecting the
+app.
+
+## Presence
+
+Your own status is the coloured dot beside your name at the top left: green **Active**, amber
+**Idle**, red **Busy**. Click it to pick **Automatic**, **Active**, **Idle** or **Busy**; the peer
+list and the open conversation header show the same dot for each peer. **Automatic** is Active and
+switches to Idle after 5 minutes without keyboard or mouse input on the computer, returning to
+Active within a few seconds of new input (where the OS does not report idle time it stays Active).
+A manually picked status is never overridden by the idle timer. The choice in **Settings → Status**
+stores the same setting, clears a status picked in the header, and survives a restart.
+
 ## Nicknames
 
 Right-click a peer and choose **Set nickname…** to give it a name of your own; **Clear nickname**
@@ -132,7 +150,8 @@ sending the offer without it.
 | Display name | The name peers see. |
 | Download folder | Where accepted files are saved. |
 | Hub port / discovery port | Defaults 24701/TCP and 24700/UDP. Both instances on one machine need different values. |
-| LAN key | Shared secret. When set, only peers that know it can connect and fetch files. |
+| LAN key | Shared secret. When set, only peers that know it can connect and fetch files, and discovery status reports are signed. |
+| Status | Automatic (default, Idle after 5 minutes without input), Active, Idle or Busy. Writes the same setting as the header dot and clears a status picked there; saved across restarts. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
 | Cancel unanswered file offers after | 1 hour, 24 hours (default), 7 days or no limit. Applies to new offers at once without a restart. The receiver counts the lifetime from when it receives the offer. |

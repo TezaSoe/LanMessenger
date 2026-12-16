@@ -8,6 +8,18 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Added
 
+- **Emoji picker** — the **🙂** button beside Send opens a picker with eight categories and a
+  **Recent** row of the last 16 emoji (kept in `recent-emoji.json`; a corrupt file never breaks the
+  app). Emoji insert at the caret or replace the selection, stay in the draft, keep the picker open,
+  and undo as one step with `Ctrl+Z`. Joined emoji, skin tones and flags are never split in previews,
+  search or exports.
+- **Presence status** — a status dot beside your own name and beside each peer in the peer list and
+  open conversation header (Active, Idle, Busy). Click your dot to pick Automatic, Active, Idle or
+  Busy; Automatic goes Idle after 5 minutes without keyboard or mouse input and back to Active on
+  new input. A manual choice is never overridden by idle. Settings has a Status choice that writes
+  the same setting and clears a status picked in the header; the mode survives a restart. Status is
+  carried by every discovery announcement and heartbeat, and with a LAN key it is signed together
+  with the node id and timestamp; missing, unknown or badly signed statuses count as Active.
 - **Resumable, reliable file transfers** — a resumed download keeps the files that already finished
   (including across a restart or on a later day), checks a finished file that is still on disk and
   downloads it again if it was removed, and remembers each file's target path before the download

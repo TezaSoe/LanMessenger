@@ -5,6 +5,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using Microsoft.Extensions.Logging;
 using LanMessenger.App.Services;
+using LanMessenger.Core.Presence;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
 using LanMessenger.Core;
@@ -87,6 +88,8 @@ public partial class App : Application
                 EnableBroadcast = settings.EnableBroadcast,
                 ShowMessagePopups = settings.ShowMessagePopups,
                 MinimizeToTray = settings.MinimizeToTray,
+                PresenceMode = settings.PresenceMode,
+                IdleTimeSource = new SystemIdleTimeSource(),
                 OfferLifetime = settings.OfferLifetimeHours <= 0
                     ? Timeout.InfiniteTimeSpan
                     : TimeSpan.FromHours(settings.OfferLifetimeHours),
