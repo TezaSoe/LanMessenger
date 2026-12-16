@@ -2055,6 +2055,12 @@ public sealed class FileTransferService : IAsyncDisposable
                     localPath: record.SavedPath, notify: false);
             }
         }
+        // The cards are read from the database as soon as the app starts, so the states set here must
+        // be in it by then: an interrupted download would otherwise still read "Downloading".
+        Task pending;
+        lock (_writeLock)
+            pending = _writeTail;
+        await pending.WaitAsync(ct).ConfigureAwait(false);
     }
 
     private async Task ExpiryLoopAsync(CancellationToken ct)

@@ -799,8 +799,8 @@ public class TransferTests
 
         Assert.DoesNotContain("declined", receiverStates);
         Assert.DoesNotContain("declined", senderStates);
-        Assert.Contains(await b.GetTransfersAsync(a.Self.NodeId), t => t.Id == offer.TransferId && t.State == "cancelledBySender");
-        Assert.Contains(await a.GetTransfersAsync(b.Self.NodeId), t => t.Id == offer.TransferId && t.State == "cancelled");
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelledBySender");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "cancelled");
     }
 
     [Fact]
@@ -1077,10 +1077,8 @@ public class TransferTests
         await Task.WhenAll(reject, cancel);
         await Task.Delay(600);
 
-        Assert.Contains(await b.GetTransfersAsync(a.Self.NodeId),
-            t => t.Id == offer.TransferId && t.State == "cancelledBySender");
-        Assert.Contains(await a.GetTransfersAsync(b.Self.NodeId),
-            t => t.Id == offer.TransferId && t.State == "cancelled");
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, "cancelledBySender");
+        await AssertStoredStateAsync(a, b.Self.NodeId, offer.TransferId, "cancelled");
         Assert.DoesNotContain(await a.GetTransfersAsync(b.Self.NodeId),
             t => t.Id == offer.TransferId && t.State == "declined");
     }
@@ -1579,7 +1577,7 @@ public class TransferTests
 
         Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.ResumeAsync(offer.TransferId));
         Assert.True(await TestCluster.WaitUntilAsync(() =>
-            reopened.GetTransfersAsync(a.Self.NodeId).Result.Single().State == TransferStates.Completed, 15000));
+            reopened.GetTransfersAsync(a.Self.NodeId).Result.SingleOrDefault()?.State == TransferStates.Completed, 15000));
         await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Completed);
         foreach (var name in new[] { "part1.txt", "part2.txt", "part3.txt" })
             Assert.True(Directory.EnumerateFiles(reopened.Options.DownloadDirectory, name,
@@ -1784,7 +1782,7 @@ public class TransferTests
         Assert.Equal(TransferStartOutcome.Started, await b.Transfers.ResumeAsync(offer.TransferId));
 
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await b.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Completed, 20000));
+            (await b.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Completed, 20000));
         await AssertStoredStateAsync(reopened, b.Self.NodeId, offer.TransferId, TransferStates.Completed);
         Assert.Equal(bytes, await File.ReadAllBytesAsync(Destination(b, "Alice", "sent2.bin")));
     }
@@ -1828,7 +1826,7 @@ public class TransferTests
 
         Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.ResumeAsync(offer.TransferId));
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await reopened.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Completed, 20000));
+            (await reopened.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Completed, 20000));
 
         Assert.Equal(0, conflicts);
         Assert.Equal(firstBytes, await File.ReadAllBytesAsync(firstPath));
@@ -1874,7 +1872,7 @@ public class TransferTests
 
         Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.ResumeAsync(offer.TransferId));
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await reopened.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Completed, 20000));
+            (await reopened.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Completed, 20000));
 
         Assert.True(File.Exists(firstPath), "the saved target from the first day is reused");
         Assert.Equal(firstHash, Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(firstPath))).ToLowerInvariant());
@@ -1917,7 +1915,7 @@ public class TransferTests
                     Assert.True(await TestCluster.WaitUntilAsync(async () =>
                         (await store.FilesAsync(offer.TransferId)).Any(f => f.LocalPath is not null)));
                     Assert.True(await TestCluster.WaitUntilAsync(async () =>
-                        (await b.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Downloading));
+                        (await b.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Downloading));
                     blocked.TrySetResult();
                     await b.DisposeAsync();
                 }
@@ -1949,7 +1947,7 @@ public class TransferTests
 
         Assert.Equal(TransferStartOutcome.Started, await reopened.Transfers.ResumeAsync(offer.TransferId));
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await reopened.GetTransfersAsync(a.Self.NodeId)).Single().State == TransferStates.Completed, 30000));
+            (await reopened.GetTransfersAsync(a.Self.NodeId)).SingleOrDefault()?.State == TransferStates.Completed, 30000));
         await AssertStoredStateAsync(a, reopened.Self.NodeId, offer.TransferId, TransferStates.Completed);
         Assert.Equal(await File.ReadAllBytesAsync(source),
             await File.ReadAllBytesAsync(Destination(reopened, "Alice", "quitting.bin")));
@@ -2011,7 +2009,7 @@ public class TransferTests
 
         Assert.Equal(TransferStartOutcome.Started, await b2.Transfers.AcceptAsync(offer.TransferId));
         Assert.True(await TestCluster.WaitUntilAsync(async () =>
-            (await b2.GetTransfersAsync(a2.Self.NodeId)).Single(r => r.Id == offer.TransferId).State == TransferStates.Completed, 20000));
+            (await b2.GetTransfersAsync(a2.Self.NodeId)).SingleOrDefault(r => r.Id == offer.TransferId)?.State == TransferStates.Completed, 20000));
         await AssertStoredStateAsync(a2, bId, offer.TransferId, TransferStates.Completed);
     }
 
