@@ -68,6 +68,9 @@ public interface ITransferStore
     Task UpdateFileAsync(Guid transferId, string fileId, string? localPath = null, bool? isCompleted = null,
         CancellationToken ct = default);
 
+    /// <summary>Records where the files of a download (by file id) are going to be written, before it starts.</summary>
+    Task SaveFileTargetsAsync(Guid transferId, IReadOnlyDictionary<string, string> targets, CancellationToken ct = default);
+
     /// <summary>Removes the download tokens of a transfer whose files can no longer be downloaded.</summary>
     Task ClearAccessTokensAsync(Guid transferId, CancellationToken ct = default);
 
@@ -180,9 +183,10 @@ public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factor
     {
         await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
         // What a restart can still act on: the sender's offers (offered, or answered but not finished,
-        // plus failed / cancelled by the receiver because the receiver may resume), and the receiver's
+        // plus failed / cancelled by the receiver because the receiver may resume, and cancelled
+        // because the peer may not have heard of the cancel yet), and the receiver's
         // offers that were never answered or that can be resumed after the interruption.
-        var restorableSender = new[] { "offered", "accepted", "downloading", "failed", "cancelledByReceiver", "undelivered" };
+        var restorableSender = new[] { "offered", "accepted", "downloading", "failed", "cancelledByReceiver", "undelivered", "cancelled" };
         var restorableReceiver = new[] { "offered", "accepted", "downloading", "failed", "cancelled" };
         var outgoing = await db.Transfers.Include(t => t.Files)
             .Where(t => !t.IsIncoming && restorableSender.Contains(t.State))
@@ -205,6 +209,21 @@ public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factor
             file.LocalPath = localPath;
         if (isCompleted is not null)
             file.IsCompleted = isCompleted.Value;
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task SaveFileTargetsAsync(Guid transferId, IReadOnlyDictionary<string, string> targets,
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var files = await db.Files.Where(f => f.TransferId == transferId).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var file in files)
+        {
+            if (!targets.TryGetValue(file.FileId, out var target))
+                continue;
+            file.LocalPath = target;
+            file.IsCompleted = false;
+        }
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 

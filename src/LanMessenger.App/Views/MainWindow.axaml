@@ -243,6 +243,9 @@
                         <Button x:Name="TransferResumeButton" Content="Resume" IsVisible="{Binding CanResume}"
                                 Command="{Binding ResumeCommand}" Padding="10,0"
                                 ToolTip.Tip="Continue this download"/>
+                        <Button x:Name="TransferRetryButton" Content="Retry" IsVisible="{Binding CanRetryOutgoing}"
+                                Command="{Binding RetryOutgoingCommand}" Padding="10,0"
+                                ToolTip.Tip="Send this offer again"/>
                         <Button x:Name="TransferCancelOutgoingButton" Content="Cancel" IsVisible="{Binding CanCancelOutgoing}"
                                 Command="{Binding CancelOutgoingCommand}" Padding="10,0"
                                 ToolTip.Tip="Withdraw this offer"/>

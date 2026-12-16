@@ -42,6 +42,8 @@ internal sealed class StubChatService : IChatService
 
     public void OfferIncoming(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);
 
+    public void ReportTransfer(TransferProgress progress) => TransferProgressChanged?.Invoke(this, progress);
+
     public void Deliver(ChatMessage message)
     {
         _history.Add(message);

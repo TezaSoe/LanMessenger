@@ -55,6 +55,7 @@ public partial class TransferViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanCancel))]
     [NotifyPropertyChangedFor(nameof(CanCancelOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanResume))]
+    [NotifyPropertyChangedFor(nameof(CanRetryOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
     [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
     private string _state;
@@ -120,8 +121,9 @@ public partial class TransferViewModel : ObservableObject
     /// <summary>A download can resume after it failed or the receiver cancelled it themselves —
     /// not after the sender pulled the offer back ("Cancelled by the sender") or it was declined.</summary>
     public bool CanResume => IsIncoming && State is "cancelled" or "failed";
-    /// <summary>An undelivered or failed offer can be sent again with the same offer id.</summary>
-    public bool CanRetryOutgoing => !IsIncoming && State is "failed" or TransferStates.Undelivered;
+    /// <summary>An offer that never reached the peer can be sent again. After a failed download it is
+    /// the receiver who resumes.</summary>
+    public bool CanRetryOutgoing => !IsIncoming && State == TransferStates.Undelivered;
     public string StateLabel => State switch
     {
         "offered" => IsIncoming ? "Waiting for your answer" : "Offered",
@@ -227,8 +229,9 @@ public partial class TransferViewModel : ObservableObject
     {
         if (!CanRetryOutgoing)
             return;
-        if (await _chat.RetryFileOfferAsync(TransferId))
-            State = TransferStates.Offered;
+        // The source check and the connect leave the UI thread. The core reports "offered", or
+        // "undelivered" with the reason, so the card never claims an offer that did not arrive.
+        await Task.Run(() => _chat.RetryFileOfferAsync(TransferId));
     }
 
     private static string FormatBytes(long value)

@@ -79,8 +79,8 @@ cannot restore — saved by version 1.0.0, or without the file information an of
 unknown" (outgoing) if it was connecting or downloading. Those cards have no action buttons; the
 sender can offer the file again from the message it was attached to. An offer that never reached
 the peer is saved as "Not delivered" on the sender with **Retry**, which re-sends the same offer with
-a fresh lifetime after checking the source files. Offers and cancels that did not arrive are also
-sent again when the peer comes back online.
+a fresh lifetime after checking the source files. If one side was closed when the other declined,
+finished or cancelled a transfer, both cards are brought in step when the two see each other again.
 
 - If a file of the same name exists, the receiver can **Keep both**; the new file is renamed
   (`report.pdf` → `report (2).pdf`) and the card shows the real saved name.

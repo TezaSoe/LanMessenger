@@ -12,8 +12,9 @@ All notable changes to LAN Messenger are documented here. The format follows
   (including across a restart or on a later day), checks a finished file that is still on disk and
   downloads it again if it was removed, and remembers each file's target path before the download
   starts. Quitting during a download no longer counts as a receiver cancel: the card returns as
-  "Failed — Interrupted by a restart" with **Resume**. Offers and sender cancels that did not reach a
-  peer are sent again when the peer appears online. An offer that could not be delivered is saved as
+  "Failed — Interrupted by a restart" with **Resume**. A resume never overwrites a file that took the
+  name in the meantime. A decline, completion or cancel that one side missed while it was closed is
+  corrected when the two see each other again. An offer that could not be delivered is saved as
   **Not delivered** with **Retry**, which sends the same offer id with a new lifetime and checks the
   source files first.
 - **Configurable offer lifetime** — Settings offers 1 hour, 24 hours (default), 7 days or no limit
