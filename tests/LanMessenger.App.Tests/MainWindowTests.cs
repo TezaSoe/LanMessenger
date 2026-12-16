@@ -1297,6 +1297,55 @@ public class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task The_empty_conversation_text_goes_away_with_the_first_sent_message()
+    {
+        var chat = new RecordingChat { SaveSentMessages = true };
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        // What the view shows: the value at the last notification, not the value when it is read now.
+        var shown = vm.ShowEmptyConversation;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ShowEmptyConversation))
+                shown = vm.ShowEmptyConversation;
+        };
+        Assert.True(shown);
+
+        vm.ComposeText = "hello";
+        await vm.SendCommand.ExecuteAsync(null);
+        Pump();
+
+        Assert.Single(vm.Timeline.OfType<MessageViewModel>());
+        Assert.False(shown, "the text must not stay beside the first message");
+    }
+
+    [AvaloniaFact]
+    public async Task A_peer_that_leaves_takes_its_conversation_from_the_screen()
+    {
+        var chat = new RecordingChat { SaveSentMessages = true };
+        using var _ = chat;
+        var vm = CreateViewModel(chat);
+        chat.Join("node-a", "Alice");
+        vm.SelectedPeer = vm.Peers.Single();
+        Pump();
+        vm.ComposeText = "hello";
+        await vm.SendCommand.ExecuteAsync(null);
+        Pump();
+        Assert.NotEmpty(vm.Timeline);
+        Assert.False(vm.ShowPickPeer);
+
+        vm.SelectedPeer = null;
+        Pump();
+
+        Assert.Empty(vm.Timeline);
+        Assert.Empty(vm.Messages);
+        Assert.True(vm.ShowPickPeer);
+    }
+
+    [AvaloniaFact]
     public void The_menu_beside_the_own_name_sets_the_status()
     {
         var chat = new RecordingChat();

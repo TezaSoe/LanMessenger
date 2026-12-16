@@ -53,11 +53,12 @@ publish output.
 
 ## Release checklist
 
-1. Bump `VERSION` and add the `CHANGELOG.md` section (both committed).
+1. Bump `VERSION` and add the `CHANGELOG.md` section with the release date (both committed).
 2. `dotnet test LanMessenger.slnx` — 0 failed, 0 skipped.
 3. Merge to `master`.
-4. `git tag v1.0.0 && git push origin v1.0.0`.
-5. CI runs the tests on Ubuntu/Windows/macOS, packages all five RIDs with the version in the file
+4. Test the packages of the CI run on real computers.
+5. `git tag v1.1.0 && git push origin v1.1.0` (with the new version).
+6. CI runs the tests on Ubuntu/Windows/macOS, packages all five RIDs with the version in the file
    names and creates the GitHub Release with those packages and the changelog entry as notes.
 
 ## CI

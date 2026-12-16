@@ -1619,7 +1619,10 @@ public sealed class FileTransferService : IAsyncDisposable
             if (incoming.CurrentState == TransferStates.Completed)
                 return;
             incoming.Cancellation.Cancel();
-            Report(incoming.Offer, incoming.Offer.Title, 0, "cancelledBySender", "Cancelled by the sender");
+            // The sender cancelled and knows it. Reported back, "Cancelled by the sender" reached the sender's
+            // own card before its "Cancelled by you" and stayed there.
+            Report(incoming.Offer, incoming.Offer.Title, 0, "cancelledBySender", "Cancelled by the sender",
+                notify: false);
             // A cancel is final: drop the live offer too, so a late Decline/Accept finds nothing and
             // can never overwrite the card with "declined".
             _incoming.TryRemove(args.TransferId, out _);
@@ -1671,6 +1674,9 @@ public sealed class FileTransferService : IAsyncDisposable
 
     private void OnTransferStatus(object? sender, TransferStatus status)
     {
+        // Only an echo of our own cancel, from a peer that still sends it.
+        if (status.State == TransferStates.CancelledBySender)
+            return;
         if (!_outgoing.TryGetValue(status.TransferId, out var transfer))
         {
             // The offer can be gone from memory here (expired, or this is a late report) while the

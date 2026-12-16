@@ -59,7 +59,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _chat.SelfStatusChanged += (_, _) => OnUi(RefreshSelfStatus);
         NewMessages.OpenRequested += (_, nodeId) => OpenConversation(nodeId);
 
-        Messages.CollectionChanged += (_, _) => OnPropertyChanged(nameof(ShowEmptyConversation));
+        // The timeline, not Messages: a message enters Messages first, while the timeline is still
+        // empty, and a file never enters it.
+        Timeline.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ShowEmptyConversation));
+            OnPropertyChanged(nameof(ShowPickPeer));
+        };
         Peers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoPeers));
     }
 
@@ -207,6 +213,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public bool HasPeers => Peers.Count > 0;
     public bool HasNoPeers => Peers.Count == 0;
     public bool ShowEmptyConversation => HasConversation && Timeline.Count == 0;
+
+    /// <summary>Not over the results of a search in all conversations, which needs no selected peer.</summary>
+    public bool ShowPickPeer => !HasConversation && Timeline.Count == 0;
 
     /// <summary>The peers the next message or file will go to, shown as the To: line.</summary>
     /// <summary>
@@ -727,10 +736,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ConversationStatusBrush));
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));
+        OnPropertyChanged(nameof(ShowPickPeer));
         OnPropertyChanged(nameof(ToLine));
         SendCommand.NotifyCanExecuteChanged();
         if (value is not null)
+        {
             _ = LoadConversationAsync(value);
+            return;
+        }
+        // The peer left or was deselected: its messages must not stay under "Select a peer".
+        ClearTimeline();
+    }
+
+    private void ClearTimeline()
+    {
+        Messages.Clear();
+        _messageIndex.Clear();
+        Timeline.Clear();
+        _oldestLoadedUnixMs = null;
     }
 
     /// <summary>Items loaded per page; older pages come in on scroll-up.</summary>
@@ -815,6 +838,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             : await _chat.GetTransfersAsync(peer.NodeId);
         OnUi(() =>
         {
+            // Another peer, or none, was selected while this one was loading.
+            if (SelectedPeer?.NodeId != peer.NodeId)
+                return;
             Messages.Clear();
             _messageIndex.Clear();
             Timeline.Clear();
@@ -916,6 +942,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         StatusText = "";
         if (SelectedPeer is { } peer)
             _ = LoadConversationAsync(peer);
+        else
+            ClearTimeline();
     }
 
     /// <summary>Plain-text or CSV export of one conversation over a date range (local dates, inclusive).</summary>

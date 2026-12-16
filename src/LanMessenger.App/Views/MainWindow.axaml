@@ -294,13 +294,15 @@
                                Foreground="{DynamicResource SystemErrorTextColor}"/>
                     <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
                                Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Error}" IsVisible="{Binding HasNotice}" FontSize="11"
+                               Opacity="0.65" TextWrapping="Wrap"/>
                   </StackPanel>
                 </Border>
               </DataTemplate>
             </ListBox.DataTemplates>
           </ListBox>
           <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
-                     IsVisible="{Binding !HasConversation}" Opacity="0.5"
+                     IsVisible="{Binding ShowPickPeer}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <TextBlock Text="No messages yet. Say hello."
                      IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"

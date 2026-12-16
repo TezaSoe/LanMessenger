@@ -58,6 +58,8 @@ public partial class TransferViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanRetryOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
     [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
     private string _state;
 
     [ObservableProperty]
@@ -103,9 +105,16 @@ public partial class TransferViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
     private string? _error;
 
-    public bool HasError => !string.IsNullOrEmpty(Error);
+    private bool IsCancelled => State is "cancelled" or "cancelledBySender" or "cancelledByReceiver";
+
+    /// <summary>Something went wrong: shown in red. A cancel is somebody's decision, not an error.</summary>
+    public bool HasError => !string.IsNullOrEmpty(Error) && !IsCancelled;
+
+    /// <summary>Who cancelled, in the normal colour, unless the state at the top right already says it.</summary>
+    public bool HasNotice => !string.IsNullOrEmpty(Error) && IsCancelled && Error != StateLabel;
     public bool HasSavedPath => !string.IsNullOrEmpty(SavedPath);
 
     // A single file is saved as that file, a folder transfer as its folder: both are real.
