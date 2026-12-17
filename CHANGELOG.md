@@ -59,7 +59,9 @@ because the default ports changed. If you opened ports by hand in a firewall or 
 - "Completed" appears only after the last file of a transfer.
 - Settings shows the values in use when it is opened again. It used to show the ones from the start of
   the app, and saving wrote them back.
-- The buttons in the header stay visible in a narrow window.
+- The buttons in the header stay visible in a narrow window: the labels get shorter, the height stays.
+- The scroll bar in Settings has its own place and no longer covers the fields.
+- On macOS several emoji in a row no longer cover each other.
 - "No messages yet" disappears with the first message or file of a conversation, and the messages of a
   peer that left do not stay under "Select a peer".
 - After your own cancel the card says "Cancelled by you", not "Cancelled by the sender". A cancel is no
@@ -71,7 +73,6 @@ because the default ports changed. If you opened ports by hand in a firewall or 
 - The packages are not signed by Apple or Microsoft, so the first start needs a confirmation; see
   *Installing* in the README. macOS can ask for Local Network access again after an update.
 - **No encryption in transit.** Use the app only on a network you trust and set a LAN key.
-- On macOS several emoji in a row are drawn slightly over each other. The text itself is correct.
 - On Linux, Automatic status stays Active, because the idle time is not available there.
 
 ## [1.0.0] - 2026-12-13

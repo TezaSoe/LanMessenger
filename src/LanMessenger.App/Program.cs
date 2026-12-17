@@ -1,4 +1,5 @@
 using Avalonia;
+using LanMessenger.App.Services;
 
 namespace LanMessenger.App;
 
@@ -11,5 +12,6 @@ internal static class Program
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>()
             .UsePlatformDetect()
+            .UseMacEmojiSpacing()
             .LogToTrace();
 }

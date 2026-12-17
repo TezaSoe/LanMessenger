@@ -40,6 +40,28 @@ public partial class MainWindow : Window
         ExportTo.SelectedDate = DateTimeOffset.Now;
         AddHandler(KeyDownEvent, OnPasteFiles, RoutingStrategies.Tunnel);
         BuildEmojiPicker();
+        SizeChanged += (_, e) => UpdateHeaderLabels(e.NewSize.Width);
+    }
+
+    /// <summary>From this window width on, the full button labels fit beside a readable status line.</summary>
+    private const double FullHeaderLabelsFrom = 960;
+
+    /// <summary>
+    /// Only the words change with the width. The buttons keep their font, padding and height.
+    /// </summary>
+    private void UpdateHeaderLabels(double width)
+    {
+        var full = width >= FullHeaderLabelsFrom;
+        Label(AttachFilesButton, "Attach files…", "Files…", "Attach files");
+        Label(AttachFolderButton, "Attach folder…", "Folder…", "Attach a folder");
+        Label(RetryButton, "Retry queue", "Retry", "Retry queued messages");
+        Label(SettingsButton, "Settings", "Settings", "Open settings");
+
+        void Label(Button button, string fullText, string shortText, string tip)
+        {
+            button.Content = full ? fullText : shortText;
+            ToolTip.SetTip(button, full ? null : tip);
+        }
     }
 
     private readonly string _dataFolder;
