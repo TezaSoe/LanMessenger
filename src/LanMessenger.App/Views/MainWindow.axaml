@@ -44,14 +44,11 @@
                      ToolTip.Tip="{Binding StatusText}"/>
         </DockPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-          <Button x:Name="AttachFilesButton" Content="Files…" Classes="compact" FontSize="12"
-                  ToolTip.Tip="Attach files" Click="OnAttachFilesClick"/>
-          <Button x:Name="AttachFolderButton" Content="Folder…" Classes="compact" FontSize="12"
-                  ToolTip.Tip="Attach a folder" Click="OnAttachFolderClick"/>
-          <Button x:Name="RetryButton" Content="Retry" Classes="compact" FontSize="12"
-                  ToolTip.Tip="Retry queued messages" Command="{Binding RetryPendingCommand}"/>
-          <Button x:Name="SettingsButton" Content="Settings" Classes="compact" FontSize="12"
-                  ToolTip.Tip="Open settings" Click="OnSettingsClick"/>
+          <!-- A narrow window shortens the labels and adds tooltips; see UpdateHeaderLabels. -->
+          <Button x:Name="AttachFilesButton" Content="Attach files…" Click="OnAttachFilesClick"/>
+          <Button x:Name="AttachFolderButton" Content="Attach folder…" Click="OnAttachFolderClick"/>
+          <Button x:Name="RetryButton" Content="Retry queue" Command="{Binding RetryPendingCommand}"/>
+          <Button x:Name="SettingsButton" Content="Settings" Click="OnSettingsClick"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -294,13 +291,15 @@
                                Foreground="{DynamicResource SystemErrorTextColor}"/>
                     <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" FontSize="11"
                                Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Error}" IsVisible="{Binding HasNotice}" FontSize="11"
+                               Opacity="0.65" TextWrapping="Wrap"/>
                   </StackPanel>
                 </Border>
               </DataTemplate>
             </ListBox.DataTemplates>
           </ListBox>
           <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
-                     IsVisible="{Binding !HasConversation}" Opacity="0.5"
+                     IsVisible="{Binding ShowPickPeer}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <TextBlock Text="No messages yet. Say hello."
                      IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"

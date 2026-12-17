@@ -27,6 +27,9 @@ public partial class NewMessagesViewModel : ObservableObject
     /// <summary>Raised with the sender's node id when a row's Open button is pressed.</summary>
     public event EventHandler<string>? OpenRequested;
 
+    /// <summary>Raised after every new message or file offer that should be on screen in the popup.</summary>
+    public event EventHandler? Announced;
+
     /// <summary>One sender: the simple layout the popup has always had.</summary>
     public bool IsSimpleLayout => Rows.Count == 1;
 
@@ -47,14 +50,19 @@ public partial class NewMessagesViewModel : ObservableObject
         {
             row = new NewMessageRowViewModel(nodeId, sender, latestText, unreadCount, RequestOpen);
             Rows.Insert(0, row);
-            return row;
+        }
+        else
+        {
+            row.Sender = sender;
+            row.LatestText = latestText;
+            row.Count = unreadCount;
+            // Move, not remove and insert: an empty list, even for a moment, closes the popup.
+            var index = Rows.IndexOf(row);
+            if (index > 0)
+                Rows.Move(index, 0);
         }
 
-        Rows.Remove(row);
-        row.Sender = sender;
-        row.LatestText = latestText;
-        row.Count = unreadCount;
-        Rows.Insert(0, row);
+        Announced?.Invoke(this, EventArgs.Empty);
         return row;
     }
 

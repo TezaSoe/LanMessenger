@@ -63,12 +63,12 @@ public class VersionDisplayTests
         var settings = new AppSettings();
         var viewModel = new AboutViewModel(settings, new SilentLauncher(), () =>
             new UpdateChecker(new HttpClient(new JsonHandler("""
-                { "tag_name": "v1.1.0", "html_url": "https://example/r", "draft": false, "prerelease": false }
+                { "tag_name": "v99.0.0", "html_url": "https://example/r", "draft": false, "prerelease": false }
                 """))));
 
         await viewModel.CheckNowCommand.ExecuteAsync(null);
 
-        Assert.Equal("Version 1.1.0 is available.", viewModel.UpdateMessage);
+        Assert.Equal("Version 99.0.0 is available.", viewModel.UpdateMessage);
         Assert.NotNull(settings.LastUpdateCheckUtc);
     }
 

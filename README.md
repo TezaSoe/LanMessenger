@@ -11,7 +11,7 @@ cloud, no configuration — start it on two machines on the same network and the
 
 ![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
 
-## Download and install
+## Download
 
 Get the newest build from **[GitHub Releases](https://github.com/TezaSoe/LanMessenger/releases/latest)**.
 Each release has five packages; pick the runtime for your machine:
@@ -23,40 +23,67 @@ Each release has five packages; pick the runtime for your machine:
 | macOS Intel | `LanMessenger-<version>-osx-x64.zip` | `LAN Messenger.app` |
 | Linux x64 | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger`, a `.desktop` entry and an icon |
 
-**Windows.** Unzip anywhere and run `LanMessenger.exe`. The executable is not code-signed, so
-SmartScreen may show "Windows protected your PC" — choose *More info* → *Run anyway*. Windows will
-ask once for permission to use the network; allow it for private networks.
+## Installing
 
-**macOS.** Unzip and drag `LAN Messenger.app` to `/Applications`. The app is ad-hoc signed, not
-notarised, so the first launch needs right-click → *Open* → *Open* (or
-`xattr -dr com.apple.quarantine "/Applications/LAN Messenger.app"`). On the first launch macOS asks
-for **Local Network** access: allow it. If messaging fails with "No route to host" while peers are
-listed, quit the app completely (including the menu bar icon) and start it again; a restart of the
-Mac may be needed before macOS applies the permission.
+The packages are not signed by Microsoft or Apple, so both systems ask for a confirmation at the first
+start. Download only from the Releases page above.
 
-**Linux.** Extract the tarball, then run `./LanMessenger` or install the `.desktop` entry:
-`install -Dm755 LanMessenger ~/.local/bin/LanMessenger` and
-`install -Dm644 LanMessenger.desktop ~/.local/share/applications/`.
+**Windows**
+
+1. Unzip the package into a folder that stays, for example `C:\Apps\LanMessenger`. Do not start the app
+   from inside the zip file.
+2. Start `LanMessenger.exe`. If "Windows protected your PC" appears, choose **More info** → **Run anyway**.
+3. When the Windows firewall asks, allow **private networks**.
+
+**macOS**
+
+1. Unzip the package and drag `LAN Messenger.app` to **Applications**.
+2. Open the app. macOS says that it cannot check it; choose **Done**, not *Move to Trash*.
+3. Open **System Settings → Privacy & Security**, scroll down to the message about LAN Messenger and
+   choose **Open Anyway**. Confirm with your password or Touch ID.
+4. Allow access to the **Local Network** when macOS asks. Without it peers are listed, but messages fail
+   with "No route to host"; see *Troubleshooting*.
+
+Instead of steps 2 and 3 you can remove the download mark in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/LAN Messenger.app"
+```
+
+**Linux**
+
+Extract the tarball, then run `./LanMessenger` or install the `.desktop` entry:
+
+```bash
+install -Dm755 LanMessenger ~/.local/bin/LanMessenger
+install -Dm644 LanMessenger.desktop ~/.local/share/applications/LanMessenger.desktop
+```
 
 The first launch asks for your display name; everything else has a working default. Both machines
 must be on the same subnet for discovery. If broadcast is blocked, add the peer's address by hand in
 *Settings → Manual peers*.
 
-## Upgrading from v1.0.0
+## Upgrading from 1.0.0 to 1.1.0
 
-v1.1.0 moved the default ports: discovery is now 24700/UDP and the hub 24701/TCP. v1.1.0 and
-v1.0.0 do not see each other with default settings, so update all computers at the same time.
+**Update all computers at the same time:** 1.1.0 and 1.0.0 do not see each other, because the default
+ports changed.
 
-If you opened the old ports by hand in a firewall or router, open 24700/UDP and 24701/TCP instead.
-Saved default ports are migrated automatically on first start; custom ports are kept.
+1. Quit the app completely, also from the tray or the menu bar.
+2. Replace the old app (or the old folder) with the new one, in the same place.
+3. Start it and confirm the first start as described above.
+4. If you opened ports by hand in a firewall or router, open 24700/UDP and 24701/TCP.
+
+Messages, settings and received files are kept. Saved default ports move to the new ones; ports you chose
+yourself are kept.
 
 ## What it does
 
 - **Peers appear by themselves.** UDP announce/reply on port 24700 with a heartbeat and expiry.
 - **Messaging** with delivery states Sent → Delivered → Read, an offline outbox that retries, a
   per-message Retry, unread badges and a popup for new messages.
-- **Files and folders in the conversation**, with progress, cancel and resume, SHA-256
-  verification, "Keep both" name conflicts, image thumbnails and *Show in folder*.
+- **Status and emoji.** A dot after each name shows Active, Busy or Idle, and a picker inserts emoji.
+- **Files and folders in the conversation**, with progress, cancel and resume, also after a restart,
+  SHA-256 verification, "Keep both" name conflicts, image thumbnails and *Show in folder*.
 - **Built for the desktop:** tray icon, single instance (launching again raises the running window
   or offers *Restart*), light/dark/system theme, auto-scroll with a "New messages ↓" indicator.
 - **Help → About** shows the version, build date, commit, runtime versions and data folder, and
@@ -67,8 +94,8 @@ Saved default ports are migrated automatically on first start; custom ports are 
 - **No encryption in transit.** Messages and files travel as plain HTTP/WebSocket on your LAN. Use
   it only on a network you trust; set a **LAN key** in Settings so only machines that know it can
   talk to this one.
-- Ports: 24700/UDP for discovery, 24701/TCP for the hub by default (both configurable), plus one
-  temporary port per outgoing file transfer. See [docs/network-and-security.md](docs/network-and-security.md).
+- Ports: 24700/UDP for discovery and 24701/TCP for messages and files; both can be changed in Settings. See
+  [docs/network-and-security.md](docs/network-and-security.md).
 - The app can only reach peers on the same network. It never routes LAN traffic through a proxy.
 
 ## Troubleshooting
@@ -173,7 +200,7 @@ zipped as plain publish output.
 
 ### Releases
 
-Pushing a tag `v1.0.0` runs the full suite on three operating systems, packages all five runtimes
+Pushing a tag such as `v1.1.0` runs the full suite on three operating systems, packages all five runtimes
 and creates a GitHub Release with the packages attached and the matching `CHANGELOG.md` entry as its
 notes. The workflow only gets `contents: write` in that last job. Do not publish the tag before the
 commit is on `master`.

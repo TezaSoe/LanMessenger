@@ -13,13 +13,13 @@ namespace LanMessenger.App.Views;
 public partial class MessagePopupWindow : Window
 {
     private readonly NewMessagesViewModel _model;
-    private readonly Window _owner;
+    private readonly Window _mainWindow;
 
-    public MessagePopupWindow(NewMessagesViewModel model, Window owner)
+    public MessagePopupWindow(NewMessagesViewModel model, Window mainWindow)
     {
         InitializeComponent();
         _model = model;
-        _owner = owner;
+        _mainWindow = mainWindow;
         DataContext = model;
 
         model.Rows.CollectionChanged += OnRowsChanged;
@@ -36,13 +36,13 @@ public partial class MessagePopupWindow : Window
 
     /// <summary>
     /// Keeps the popup inside the work area (taskbar excluded) of the screen holding the main window,
-    /// at the bottom-right corner. Sizes are DIPs but positions are physical pixels, so they are
-    /// scaled by the screen's DPI factor before clamping — without that, a 125%/150% Windows
+    /// or of the primary screen while that window is in the tray, at the bottom-right corner.
+    /// Sizes are DIPs but positions are physical pixels, so they are scaled by the screen's DPI factor before clamping — without that, a 125%/150% Windows
     /// display pushed the popup partly off-screen over the taskbar.
     /// </summary>
     private void Place()
     {
-        var screen = Screens.ScreenFromWindow(_owner) ?? Screens.Primary;
+        var screen = (_mainWindow.IsVisible ? Screens.ScreenFromWindow(_mainWindow) : null) ?? Screens.Primary;
         if (screen is null)
             return;
 

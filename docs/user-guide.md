@@ -3,7 +3,7 @@
 ## First run
 
 Start the app. It asks for your display name (the Windows/macOS user name by default) and immediately
-starts announcing itself on the local network. Every other machine on the same subnet running LAN
+starts announcing itself on the local network. Every other machine on the same subnet running
 LAN Messenger appears in the peer list within a few seconds; a peer disappears after about 15 seconds of
 silence.
 
