@@ -66,6 +66,8 @@ because the default ports changed. If you opened ports by hand in a firewall or 
   peer that left do not stay under "Select a peer".
 - After your own cancel the card says "Cancelled by you", not "Cancelled by the sender". A cancel is no
   longer shown in red.
+- The app no longer closes when a message arrives while its window is in the tray. The popup now appears
+  there too, also for file offers.
 - A peer whose connection dropped is found again; the check went to the wrong port.
 
 ### Known limitations

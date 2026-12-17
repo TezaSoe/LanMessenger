@@ -76,8 +76,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<MessageViewModel> Messages { get; } = [];
     public ObservableCollection<TransferViewModel> Transfers { get; } = [];
 
-    public event EventHandler<ChatMessage>? IncomingMessage;
-
     /// <summary>The single "New messages" popup; empty means no popup is shown.</summary>
     public NewMessagesViewModel NewMessages { get; } = new();
 
@@ -576,8 +574,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             NewMessages.Show(sender.NodeId, sender.Name, message.Text, sender.Unread);
         }
-
-        IncomingMessage?.Invoke(this, message);
     });
 
     private void OnMessageStateChanged(object? sender, MessageStateChanged change) => OnUi(() =>

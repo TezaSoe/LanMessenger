@@ -128,8 +128,7 @@ public partial class App : Application
 
             var viewModel = new MainViewModel(node, settings, logger: _activationLogger, nicknames: nicknames,
                 dataFolder: dataDirectory);
-            viewModel.IncomingMessage += (_, _) => ShowIncoming(window);
-            viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, nodeId);
+            AttachPopup(window, viewModel);
 
             node.Transfers.ConflictResolver = async (request, ct) =>
                 await Avalonia.Threading.Dispatcher.UIThread
@@ -408,6 +407,9 @@ public partial class App : Application
         {
             _activationLog = new FileLoggerProvider(Path.Combine(MessengerOptions.DefaultDataDirectory(), "logs"));
             _activationLogger = _activationLog.CreateLogger("LanMessenger.App.Activation");
+            // Windows closes a crashed app without a word, so leave the reason in the log.
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                _activationLogger?.LogCritical(e.ExceptionObject as Exception, "Crash: the app stops on an unhandled error.");
         }
         catch (Exception ex)
         {
@@ -523,24 +525,54 @@ public partial class App : Application
     /// is announced at all (it adds no row for a conversation open in the focused window), so an empty
     /// popup model means nothing to show; an open popup picks the message up through its rows.
     /// </summary>
-    private void ShowIncoming(MainWindow window)
+    private void ShowIncoming(MainWindow window, MainViewModel vm)
     {
-        if (window.DataContext is not MainViewModel vm || vm.NewMessages.Rows.Count == 0)
+        if (vm.NewMessages.Rows.Count == 0)
             return;
         if (_popup is not null)
             return;                         // never stack popups: the open one grew a row instead
 
-        _popup = new MessagePopupWindow(vm.NewMessages, window);
-        _popup.Closed += (_, _) => _popup = null;
-        _popup.Show(window);
+        try
+        {
+            var popup = new MessagePopupWindow(vm.NewMessages, window);
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_popup, popup))
+                    _popup = null;
+            };
+            _popup = popup;
+            // No owner: Avalonia refuses to show a window whose owner is hidden in the tray, and hiding
+            // or minimizing the owner would take the popup with it. It is topmost without one.
+            popup.Show();
+        }
+        catch (Exception ex)
+        {
+            // The message itself is safe in the conversation; an announcement must not end the app.
+            _popup = null;
+            _activationLogger?.LogError(ex, "Popup: could not be shown.");
+        }
     }
 
+    /// <summary>Messages and file offers both announce themselves through the popup's view model.</summary>
+    internal void AttachPopup(MainWindow window, MainViewModel viewModel)
+    {
+        viewModel.NewMessages.Announced += (_, _) => ShowIncoming(window, viewModel);
+        viewModel.NewMessages.OpenRequested += (_, nodeId) => OpenFromPopup(window, viewModel, nodeId);
+    }
+
+    /// <summary>Test seam: the popup that is open now.</summary>
+    internal MessagePopupWindow? Popup => _popup;
+
     /// <summary>Open brings the main window forward (restoring it from the tray) and then selects the conversation.</summary>
-    private void OpenFromPopup(MainWindow window, string nodeId)
+    private void OpenFromPopup(MainWindow window, MainViewModel vm, string nodeId)
     {
         ShowWindow(window, _activationLogger);
-        if (window.DataContext is MainViewModel vm)
-            vm.OpenConversation(nodeId);
+        // Another conversation starts at its newest item by itself. The one that was open already may
+        // still be scrolled up, and Open must show the message that the popup announced.
+        var alreadyOpen = vm.SelectedPeer?.NodeId == nodeId;
+        vm.OpenConversation(nodeId);
+        if (alreadyOpen)
+            window.ShowNewestMessage();
     }
 
     public static void ApplyTheme(string theme)

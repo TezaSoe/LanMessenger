@@ -371,6 +371,8 @@ public partial class MainWindow : Window
         }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
+    internal void ShowNewestMessage() => ScrollToEnd();
+
     private void ShowNewMessages(bool show) => NewMessagesButton.IsVisible = show;
 
     private async Task LoadOlderAsync()
@@ -584,6 +586,8 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+            // Nobody reads a conversation in the tray, whether or not the system reports the focus loss.
+            _viewModel.SetWindowActive(false);
         }
     }
 
