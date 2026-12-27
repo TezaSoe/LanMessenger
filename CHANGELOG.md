@@ -29,6 +29,13 @@ because the default ports changed. If you opened ports by hand in a firewall or 
   time to answer an offer; an accepted transfer never expires.
 - **Start at login** — a checkbox in Settings, off by default. The app starts in the tray. No
   administrator rights are needed. On macOS the app must be in a fixed place such as `/Applications`.
+- **Conversations with offline peers** — everyone you ever talked to stays in the peer list, below the
+  online peers under "Offline", with the host name and the time they were last seen. Click one to read and
+  search the conversation; writing is possible again when the peer is back.
+- **Remove from list** — right-click an offline peer to hide it. The messages stay saved. "Hidden" at the
+  end of the list shows the removed peers, and a removed peer returns by itself when it is online.
+- **Renamed peers** — a conversation shows the peer's name of today, and for 7 days its title also shows the
+  old one: "Robert (was Bob)".
 - **Nicknames** — right-click a peer to give it a name of your own. It stays on this computer and is
   never sent.
 - **Paste files, folders and screenshots** — Ctrl+V or Cmd+V attaches files at their original place,
@@ -62,8 +69,10 @@ because the default ports changed. If you opened ports by hand in a firewall or 
 - The buttons in the header stay visible in a narrow window: the labels get shorter, the height stays.
 - The scroll bar in Settings has its own place and no longer covers the fields.
 - On macOS several emoji in a row no longer cover each other.
-- "No messages yet" disappears with the first message or file of a conversation, and the messages of a
-  peer that left do not stay under "Select a peer".
+- "No messages yet" disappears with the first message or file of a conversation.
+- An open conversation stays open when the peer goes offline.
+- A message for ticked peers never goes to the open conversation instead when the ticked ones go offline.
+- The macOS menu bar shows About LAN Messenger and Settings… (⌘,) instead of "About Avalonia".
 - After your own cancel the card says "Cancelled by you", not "Cancelled by the sender". A cancel is no
   longer shown in red.
 - The app no longer closes when a message arrives while its window is in the tray. The popup now appears
@@ -76,6 +85,9 @@ because the default ports changed. If you opened ports by hand in a firewall or 
   *Installing* in the README. macOS can ask for Local Network access again after an update.
 - **No encryption in transit.** Use the app only on a network you trust and set a LAN key.
 - On Linux, Automatic status stays Active, because the idle time is not available there.
+- Two Windows accounts cannot use the app at the same time with the same ports. After *Switch user* the
+  app of the first account keeps running and holds port 24701, so the second one shows a port error. Quit
+  the app in the first account before switching; see *Troubleshooting* in the README.
 
 ## [1.0.0] - 2026-12-13
 

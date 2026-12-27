@@ -11,12 +11,15 @@ public partial class MessageViewModel : ObservableObject
 {
     private readonly IChatService _chat;
     private readonly INicknameStore? _nicknames;
+    private readonly Func<string, string?>? _currentName;
 
-    public MessageViewModel(ChatMessage message, IChatService chat, INicknameStore? nicknames = null)
+    public MessageViewModel(ChatMessage message, IChatService chat, INicknameStore? nicknames = null,
+        Func<string, string?>? currentName = null)
     {
         Model = message;
         _chat = chat;
         _nicknames = nicknames;
+        _currentName = currentName;
         _state = message.State;
     }
 
@@ -26,9 +29,13 @@ public partial class MessageViewModel : ObservableObject
     public string Text => Model.Text;
     public bool IsIncoming => Model.IsIncoming;
     public bool IsOutgoing => !Model.IsIncoming;
-    public string Sender => IsIncoming ? _nicknames?.GetNickname(PeerNodeId) ?? Model.PeerName : "You";
 
-    /// <summary>Re-reads the local nickname after it was set or cleared.</summary>
+    /// <summary>The nickname, else the peer's name now, else the name saved with the message.</summary>
+    public string Sender => IsIncoming
+        ? _nicknames?.GetNickname(PeerNodeId) ?? _currentName?.Invoke(PeerNodeId) ?? Model.PeerName
+        : "You";
+
+    /// <summary>Re-reads the name after the peer changed it, or after a nickname was set or cleared.</summary>
     public void RefreshSender() => OnPropertyChanged(nameof(Sender));
     public string Time => Model.TimestampUtc.ToLocalTime().ToString("HH:mm");
     public DateTime LocalDate => Model.TimestampUtc.ToLocalTime().Date;

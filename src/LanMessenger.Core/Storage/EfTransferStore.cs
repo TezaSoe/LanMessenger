@@ -80,6 +80,10 @@ public interface ITransferStore
     /// are not included.
     /// </summary>
     Task<IReadOnlyList<TransferRecord>> GetOpenOffersAsync(CancellationToken ct = default);
+
+    /// <summary>Every peer with at least one saved transfer.</summary>
+    Task<IReadOnlyList<HistoryPeer>> GetPeersAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<HistoryPeer>>([]);
 }
 
 public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factory) : ITransferStore
@@ -195,6 +199,26 @@ public sealed class EfTransferStore(IDbContextFactory<MessengerDbContext> factor
             .Where(t => t.IsIncoming && restorableReceiver.Contains(t.State))
             .ToListAsync(ct).ConfigureAwait(false);
         return outgoing.Concat(incoming).OrderBy(t => t.TimestampUnixMs).ToList();
+    }
+
+    public async Task<IReadOnlyList<HistoryPeer>> GetPeersAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var newest = await db.Transfers
+            .GroupBy(t => t.PeerNodeId)
+            .Select(g => new { NodeId = g.Key, Last = g.Max(t => t.TimestampUnixMs) })
+            .ToListAsync(ct).ConfigureAwait(false);
+        var peers = new List<HistoryPeer>();
+        foreach (var peer in newest)
+        {
+            var name = await db.Transfers
+                .Where(t => t.PeerNodeId == peer.NodeId && t.PeerName != "")
+                .OrderByDescending(t => t.TimestampUnixMs)
+                .Select(t => t.PeerName)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            peers.Add(new HistoryPeer(peer.NodeId, name ?? "", DateTimeOffset.FromUnixTimeMilliseconds(peer.Last)));
+        }
+        return peers;
     }
 
     public async Task UpdateFileAsync(Guid transferId, string fileId, string? localPath = null, bool? isCompleted = null,

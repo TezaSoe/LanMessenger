@@ -38,13 +38,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public MainViewModel(IChatService chat, AppSettings settings, IFileLauncher? launcher = null,
         Microsoft.Extensions.Logging.ILogger? logger = null, TimeProvider? clock = null,
-        INicknameStore? nicknames = null, string? dataFolder = null)
+        INicknameStore? nicknames = null, string? dataFolder = null, IKnownPeerStore? knownPeers = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
         _nicknames = nicknames;
+        _knownPeers = knownPeers;
+        _hiddenHeader = new HiddenHeaderViewModel(RefreshPeerRows);
         _pastedFolder = PastedImageStore.ForDataFolder(dataFolder ?? AppInfo.DataFolder);
         Settings = settings;
 
@@ -66,7 +68,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowEmptyConversation));
             OnPropertyChanged(nameof(ShowPickPeer));
         };
-        Peers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoPeers));
     }
 
     public AppSettings Settings { get; }
@@ -168,12 +169,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// The one source of truth for who is receiving what is composed: the ticked peers, or — when none
     /// is ticked — the conversation currently open. Text, files and folders all send to this list, so
-    /// the To: line can never disagree with what a send actually does.
+    /// the To: line can never disagree with what a send actually does. Offline peers are never in it.
     /// </summary>
     public IReadOnlyList<PeerViewModel> Recipients =>
-        Peers.Where(p => p.IsSelected).ToList() is { Count: > 0 } ticked
-            ? ticked
-            : SelectedPeer is { } open
+        TickedPeers() is { Count: > 0 } ticked
+            // A ticked peer that went offline still counts as the choice: the message must not go to
+            // the open conversation instead.
+            ? Peers.Where(ticked.Contains).ToList()
+            : SelectedPeer is { IsOnline: true } open
                 ? [open]
                 : [];
 
@@ -200,7 +203,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public string SortDirectionGlyph => SortDescending ? "↓" : "↑";
 
-    public string ConversationTitle => SelectedPeer?.Name ?? "Select a peer";
+    public string ConversationTitle => SelectedPeer is { } peer ? TitleFor(peer) : "Select a peer";
 
     /// <summary>The selected peer's presence name for the title dot's accessible name.</summary>
     public string ConversationStatusName => SelectedPeer?.StatusName ?? "Active";
@@ -208,8 +211,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public Avalonia.Media.IBrush ConversationStatusBrush =>
         PeerViewModel.BrushFor(SelectedPeer?.Status ?? Presence.PresenceStatus.Active);
     public bool HasConversation => SelectedPeer is not null;
-    public bool HasPeers => Peers.Count > 0;
-    public bool HasNoPeers => Peers.Count == 0;
+
+    /// <summary>The title's dot: the status of an offline peer is not known.</summary>
+    public bool ShowConversationStatus => SelectedPeer is { IsOnline: true };
     public bool ShowEmptyConversation => HasConversation && Timeline.Count == 0;
 
     /// <summary>Not over the results of a search in all conversations, which needs no selected peer.</summary>
@@ -237,11 +241,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         get
         {
             var names = Recipients.Select(p => p.Name).ToList();
-            return names.Count == 0 ? "To: (select a peer)" : "To: " + string.Join(", ", names);
+            var offline = OfflineRecipients().Count > 0 ? $"({OfflineText()})" : "";
+            if (names.Count == 0)
+                return offline.Length > 0 ? $"To: {offline}" : "To: (select a peer)";
+            return $"To: {string.Join(", ", names)} {offline}".TrimEnd();
         }
     }
 
-    public Task InitializeAsync()
+    public async Task InitializeAsync()
     {
         OnUi(() =>
         {
@@ -249,7 +256,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             SelectedPeer ??= Peers.FirstOrDefault();
             UpdateStatus();
         });
-        return Task.CompletedTask;
+        await LoadOfflinePeersAsync();
     }
 
     [RelayCommand(CanExecute = nameof(CanSend))]
@@ -288,6 +295,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 foreach (var message in sent)
                 {
+                    MarkHistory(message.PeerNodeId, message.PeerName);
                     if (SelectedPeer is { } peer && message.PeerNodeId == peer.NodeId)
                         AddOrUpdateMessage(message);
                 }
@@ -363,45 +371,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleSortDirection() => SortDescending = !SortDescending;
 
-    partial void OnPeerSortChanged(string value) => ApplyPeerSort();
+    partial void OnPeerSortChanged(string value) => RefreshPeerRows();
 
-    partial void OnSortDescendingChanged(bool value) => ApplyPeerSort();
-
-    private void ApplyPeerSort()
-    {
-        if (Peers.Count < 2)
-            return;
-
-        Comparison<PeerViewModel> compare = PeerSort switch
-        {
-            "Host" => (a, b) => string.Compare(a.HostName, b.HostName, StringComparison.CurrentCultureIgnoreCase),
-            "OS" => (a, b) => string.Compare(a.Os, b.Os, StringComparison.CurrentCultureIgnoreCase),
-            "Unread" => (a, b) => a.Unread.CompareTo(b.Unread),
-            _ => (a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase)
-        };
-
-        var sorted = Peers.ToList();
-        sorted.Sort(compare);
-        if (SortDescending)
-            sorted.Reverse();
-
-        var selected = SelectedPeer;
-        for (var target = 0; target < sorted.Count; target++)
-        {
-            var current = Peers.IndexOf(sorted[target]);
-            if (current != target)
-                Peers.Move(current, target);
-        }
-
-        if (selected is not null && SelectedPeer != selected)
-            SelectedPeer = selected;
-    }
+    partial void OnSortDescendingChanged(bool value) => RefreshPeerRows();
 
     [RelayCommand]
     private void ToggleRecipient(PeerViewModel peer)
     {
         peer.IsSelected = !peer.IsSelected;
-        OnPropertyChanged(nameof(ToLine));
     }
 
     public async Task SendFilesAsync(IReadOnlyList<string> paths)
@@ -411,7 +388,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var nodeIds = Recipients.Select(p => p.NodeId).ToList();
         if (nodeIds.Count == 0)
         {
-            StatusText = "Select a peer before sending files.";
+            StatusText = CanCompose ? "Select a peer before sending files." : $"{OfflineText()}.";
             return;
         }
 
@@ -440,6 +417,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Stages files and folders (a directory is kept whole; the service expands it on send).</summary>
     public void StagePaths(IReadOnlyList<string> paths)
     {
+        if (!CanCompose)
+        {
+            StatusText = $"{OfflineText()}.";
+            return;
+        }
         foreach (var path in paths)
         {
             if (PendingAttachments.Any(c => string.Equals(c.Path, path, StringComparison.Ordinal)))
@@ -459,6 +441,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Writes an encoded clipboard image as a PNG and shows it as a chip; failure keeps the box clear.</summary>
     public async Task AddPastedImageAsync(byte[] png, DateTimeOffset now, CancellationToken ct = default)
     {
+        if (!CanCompose)
+        {
+            StatusText = $"{OfflineText()}.";
+            return;
+        }
         try
         {
             var path = await PastedImageStore.SaveAsync(_pastedFolder, png, now, ct);
@@ -506,26 +493,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void OnPeerChanged(object? sender, PeerChange change) => OnUi(() =>
     {
         if (change.Removed)
-        {
-            if (_peerIndex.Remove(change.Peer.NodeId, out var removed))
-                Peers.Remove(removed);
-            if (SelectedPeer is null || SelectedPeer.NodeId == change.Peer.NodeId)
-                SelectedPeer = null;
-        }
-        else if (_peerIndex.TryGetValue(change.Peer.NodeId, out var existing))
-        {
-            existing.Peer = change.Peer;
-        }
+            PeerIsOffline(change.Peer);
         else
-        {
-            var added = new PeerViewModel(change.Peer, _nicknames?.GetNickname(change.Peer.NodeId));
-            added.PropertyChanged += OnPeerPropertyChanged;
-            _peerIndex[change.Peer.NodeId] = added;
-            Peers.Add(added);
-        }
-
-        ApplyPeerSort();
-        OnPropertyChanged(nameof(HasPeers));
+            PeerIsOnline(change.Peer);
+        RefreshPeerRows();
         SendCommand.NotifyCanExecuteChanged();
         UpdateStatus();
     });
@@ -534,8 +505,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(PeerViewModel.IsSelected))
         {
-            OnPropertyChanged(nameof(ToLine));
-            SendCommand.NotifyCanExecuteChanged();
+            NotifyRecipients();
+        }
+        else if (e.PropertyName == nameof(PeerViewModel.IsOnline))
+        {
+            NotifyRecipients();
+            if (ReferenceEquals(sender, SelectedPeer))
+                OnPropertyChanged(nameof(ShowConversationStatus));
         }
         else if (e.PropertyName is nameof(PeerViewModel.Status) or nameof(PeerViewModel.StatusName)
                      or nameof(PeerViewModel.StatusBrush))
@@ -547,11 +523,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
         else if (e.PropertyName == nameof(PeerViewModel.Unread) && PeerSort == "Unread")
-            ApplyPeerSort();
+            RefreshPeerRows();
     }
 
     private void OnMessageReceived(object? sender, ChatMessage message) => OnUi(() =>
     {
+        MarkHistory(message.PeerNodeId, message.PeerName);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == message.PeerNodeId;
         if (isCurrent)
         {
@@ -593,8 +570,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_transferIndex.ContainsKey(offer.TransferId))
             return;
+        MarkHistory(offer.FromNodeId, offer.FromName);
         var transfer = new TransferViewModel(_chat, offer.TransferId, offer.Title, offer.FromName, offer.FromNodeId,
-            incoming: true, (offer.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames)
+            incoming: true, (offer.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames, CurrentName)
         {
             TotalBytes = offer.TotalBytes
         };
@@ -633,9 +611,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!_transferIndex.TryGetValue(progress.TransferId, out var transfer))
         {
+            MarkHistory(progress.PeerNodeId, progress.PeerName);
             transfer = new TransferViewModel(_chat, progress.TransferId, progress.FileName, progress.PeerName,
                 progress.PeerNodeId, progress.IsIncoming,
-                (progress.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames)
+                (progress.CreatedUtc ?? DateTimeOffset.UtcNow).ToLocalTime(), _launcher, _nicknames, CurrentName)
             {
                 TotalBytes = progress.TotalBytes
             };
@@ -730,11 +709,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ConversationTitle));
         OnPropertyChanged(nameof(ConversationStatusName));
         OnPropertyChanged(nameof(ConversationStatusBrush));
+        OnPropertyChanged(nameof(ShowConversationStatus));
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));
         OnPropertyChanged(nameof(ShowPickPeer));
-        OnPropertyChanged(nameof(ToLine));
-        SendCommand.NotifyCanExecuteChanged();
+        NotifyRecipients();
+        if (!_syncingRows)
+            RaiseSelectedRow();
         if (value is not null)
         {
             _ = LoadConversationAsync(value);
@@ -854,7 +835,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 var card = new TransferViewModel(_chat, record.Id, record.Title, record.PeerName,
                     record.PeerNodeId, record.IsIncoming,
                     DateTimeOffset.FromUnixTimeMilliseconds(record.TimestampUnixMs).ToLocalTime(), _launcher,
-                    _nicknames)
+                    _nicknames, CurrentName)
                 {
                     TotalBytes = record.TotalBytes,
                     BytesTransferred = record.BytesTransferred,
@@ -998,7 +979,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var vm = new MessageViewModel(message, _chat, _nicknames);
+        var vm = new MessageViewModel(message, _chat, _nicknames, CurrentName);
         _messageIndex[message.Id] = vm;
         Messages.Add(vm);
         InsertIntoTimeline(vm, message.TimestampUtc);
@@ -1052,25 +1033,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var current = _chat.Peers.Snapshot;
         foreach (var peer in current)
-        {
-            if (_peerIndex.TryGetValue(peer.NodeId, out var existing))
-            {
-                existing.Peer = peer;
-                continue;
-            }
-            var vm = new PeerViewModel(peer, _nicknames?.GetNickname(peer.NodeId));
-            vm.PropertyChanged += OnPeerPropertyChanged;
-            _peerIndex[peer.NodeId] = vm;
-            Peers.Add(vm);
-        }
-
-        foreach (var stale in _peerIndex.Keys.Where(id => current.All(p => p.NodeId != id)).ToList())
-        {
-            if (_peerIndex.Remove(stale, out var removed))
-                Peers.Remove(removed);
-        }
-        ApplyPeerSort();
-        OnPropertyChanged(nameof(HasPeers));
+            PeerIsOnline(peer);
+        foreach (var stale in Peers.Where(p => current.All(c => c.NodeId != p.NodeId)).ToList())
+            PeerIsOffline(stale.Peer);
+        RefreshPeerRows();
     }
 
     private void UpdateStatus()
@@ -1109,26 +1075,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnNicknameChanged(object? sender, string nodeId) => OnUi(() =>
     {
-        // Every card showing this peer is refreshed, including transfer cards loaded from history:
-        // those are not in the Transfers collection, so a rename would otherwise leave them stale.
-        foreach (var message in Messages.Where(m => m.PeerNodeId == nodeId))
-            message.RefreshSender();
-        foreach (var transfer in Timeline.OfType<TransferViewModel>().Where(t => t.PeerNodeId == nodeId))
-            transfer.RefreshSender();
-
-        if (!_peerIndex.TryGetValue(nodeId, out var peer))
-            return;
-
-        peer.Nickname = _nicknames?.GetNickname(nodeId);
-        ApplyPeerSort();
-        if (SelectedPeer?.NodeId == nodeId)
-            OnPropertyChanged(nameof(ConversationTitle));
-        if (Recipients.Any(p => p.NodeId == nodeId))
-            OnPropertyChanged(nameof(ToLine));
-
-        foreach (var transfer in Transfers.Where(t => t.PeerNodeId == nodeId))
-            transfer.RefreshSender();
-        NewMessages.Rename(nodeId, peer.Name);
+        if (_peerIndex.TryGetValue(nodeId, out var peer))
+        {
+            peer.Nickname = _nicknames?.GetNickname(nodeId);
+            RefreshNames(peer);
+            RefreshPeerRows();
+        }
     });
 
     private static void OnUi(Action action)

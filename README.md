@@ -81,6 +81,7 @@ yourself are kept.
 - **Peers appear by themselves.** UDP announce/reply on port 24700 with a heartbeat and expiry.
 - **Messaging** with delivery states Sent → Delivered → Read, an offline outbox that retries, a
   per-message Retry, unread badges and a popup for new messages.
+- **Conversations stay readable** while a peer is offline, below the online peers in the list.
 - **Status and emoji.** A dot after each name shows Active, Busy or Idle, and a picker inserts emoji.
 - **Files and folders in the conversation**, with progress, cancel and resume, also after a restart,
   SHA-256 verification, "Keep both" name conflicts, image thumbnails and *Show in folder*.
@@ -146,6 +147,12 @@ Addresses are chosen per peer: link-local (169.254.x.x) and loopback entries are
 address inside one of this machine's own subnets is preferred, so a peer that advertises several
 interfaces (a VPN or Tailscale utun, a disconnected adapter) is still reachable. Tunnels and
 link-local addresses are also left out of our own advertisement.
+
+### Windows: a port error after switching to another user account
+
+*Switch user* does not end the programs of the first account, so its LAN Messenger still holds port
+24701 and a second one cannot start on it. Quit the app from the tray in the first account before
+switching. Locking the screen (Win+L) and coming back to the same account is not affected.
 
 ### Where are the logs and settings?
 

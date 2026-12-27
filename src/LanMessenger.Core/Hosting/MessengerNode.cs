@@ -226,6 +226,21 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         CancellationToken ct = default) =>
         Messaging.GetConversationRangeAsync(peerNodeId, from, to, ct);
 
+    public async Task<IReadOnlyList<HistoryPeer>> GetHistoryPeersAsync(CancellationToken ct = default)
+    {
+        var peers = (await Messaging.GetPeersAsync(ct).ConfigureAwait(false)).ToList();
+        if (_transferStore is not null)
+            peers.AddRange(await _transferStore.GetPeersAsync(ct).ConfigureAwait(false));
+        // One entry per peer: the name of its newest message or transfer that has one.
+        return peers
+            .Where(p => p.NodeId.Length > 0 && p.NodeId != Self.NodeId)
+            .GroupBy(p => p.NodeId, StringComparer.Ordinal)
+            .Select(g => new HistoryPeer(g.Key,
+                g.OrderByDescending(p => p.LastUtc).Select(p => p.Name).FirstOrDefault(n => n.Length > 0) ?? "",
+                g.Max(p => p.LastUtc)))
+            .ToList();
+    }
+
     /// <summary>Persisted transfers for a peer's timeline, oldest first.</summary>
     public async Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default)
     {

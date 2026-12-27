@@ -42,6 +42,33 @@ public sealed class StorageTests : IDisposable
     };
 
     [Fact]
+    public async Task Peers_with_history_come_with_their_newest_name()
+    {
+        var factory = CreateFactory();
+        await using (var db = await factory.CreateDbContextAsync())
+            await db.Database.MigrateAsync();
+        var messages = new EfMessageStore(factory);
+        var transfers = new EfTransferStore(factory);
+        Assert.Empty(await messages.GetPeersAsync());
+        Assert.Empty(await transfers.GetPeersAsync());
+
+        var start = DateTimeOffset.FromUnixTimeMilliseconds(1_000_000);
+        await messages.SaveMessageAsync(Message("node-b", at: start.AddHours(2)) with { PeerName = "Robert" });
+        await messages.SaveMessageAsync(Message("node-b", at: start) with { PeerName = "Bob" });
+        await messages.SaveMessageAsync(Message("node-b", at: start.AddHours(3)) with { PeerName = "" });
+        await messages.SaveMessageAsync(Message("node-c", at: start) with { PeerName = "Carol" });
+        await transfers.SaveAsync(new TransferRecord
+        {
+            Id = Guid.NewGuid(), LocalNodeId = "local", PeerNodeId = "node-d", PeerName = "Dora", Title = "a.txt",
+            TimestampUnixMs = start.ToUnixTimeMilliseconds()
+        });
+
+        Assert.Equal([new HistoryPeer("node-b", "Robert", start.AddHours(3)), new HistoryPeer("node-c", "Carol", start)],
+            (await messages.GetPeersAsync()).OrderBy(p => p.NodeId));
+        Assert.Equal([new HistoryPeer("node-d", "Dora", start)], await transfers.GetPeersAsync());
+    }
+
+    [Fact]
     public async Task Migration_creates_schema_and_applies_only_once()
     {
         var factory = CreateFactory();

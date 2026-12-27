@@ -70,6 +70,24 @@
   `skipped`, `expired`, `gone`, `cancelledBySender`); names and local paths are kept in the local
   database and never sent to another peer.
 
+## Peer list and offline peers (src/LanMessenger.App/ViewModels/MainViewModel.PeerList.cs)
+- `Peers` holds online peers only, `OfflinePeers` and `HiddenPeers` the others. `PeerRows` is what the list
+  shows: all three plus the "OFFLINE" and "Hidden (n)" captions. Change the groups, then call
+  `RefreshPeerRows()`; never edit `PeerRows` directly.
+- A `PeerViewModel` keeps its identity when it moves between groups, so the conversation stays open. The
+  list binds to `SelectedRow`, not `SelectedPeer`: a `ListBox` reports null when its selected row moves.
+- Only a peer with a saved message or transfer is listed offline (`IChatService.GetHistoryPeersAsync` at
+  start, `MarkHistory` while running). There is no schema change behind it.
+- `JsonKnownPeerStore` (`known-peers.json`) keeps last name, host, OS, last seen, previous name and hidden.
+  `SeenAsync` is called for every heartbeat and writes only when something other than the time changed or
+  the saved time is 5 minutes old.
+- `Recipients` never contains an offline peer. Ticked peers that are all offline give an empty list, not
+  the open conversation.
+
+## macOS application menu
+- `App.axaml` sets `NativeMenu.Menu` with About and Settings…. Avalonia appends Services, Hide, Show All and
+  Quit (⌘Q) itself; do not add a Quit item.
+
 ## Start at login on Windows
 - `WindowsStartupRegistrar` writes the `Run` value and mirrors the `StartupApproved\Run` marker.
   `Read().Enabled` is false when the marker disables the entry, so Settings shows the real state;

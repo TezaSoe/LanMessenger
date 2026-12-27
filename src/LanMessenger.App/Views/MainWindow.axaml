@@ -45,8 +45,10 @@
         </DockPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
           <!-- A narrow window shortens the labels and adds tooltips; see UpdateHeaderLabels. -->
-          <Button x:Name="AttachFilesButton" Content="Attach files…" Click="OnAttachFilesClick"/>
-          <Button x:Name="AttachFolderButton" Content="Attach folder…" Click="OnAttachFolderClick"/>
+          <Button x:Name="AttachFilesButton" Content="Attach files…" Click="OnAttachFilesClick"
+                  IsEnabled="{Binding CanCompose}"/>
+          <Button x:Name="AttachFolderButton" Content="Attach folder…" Click="OnAttachFolderClick"
+                  IsEnabled="{Binding CanCompose}"/>
           <Button x:Name="RetryButton" Content="Retry queue" Command="{Binding RetryPendingCommand}"/>
           <Button x:Name="SettingsButton" Content="Settings" Click="OnSettingsClick"/>
         </StackPanel>
@@ -95,19 +97,33 @@
           </Grid>
         </StackPanel>
         <Grid>
-          <ListBox ItemsSource="{Binding Peers}" SelectedItem="{Binding SelectedPeer}"
-                   Background="Transparent" Margin="4">
-            <ListBox.ItemTemplate>
+          <ListBox x:Name="PeerList" ItemsSource="{Binding PeerRows}" SelectedItem="{Binding SelectedRow}"
+                   Background="Transparent" Margin="4" ContainerPrepared="OnPeerRowPrepared">
+            <ListBox.DataTemplates>
+              <DataTemplate x:DataType="vm:OfflineHeaderViewModel">
+                <TextBlock Text="{Binding Text}" FontSize="10" Opacity="0.55" Margin="2,6,2,0"/>
+              </DataTemplate>
+              <DataTemplate x:DataType="vm:HiddenHeaderViewModel">
+                <Button Content="{Binding Text}" Command="{Binding ToggleCommand}" Classes="compact"
+                        Background="Transparent" BorderThickness="0" FontSize="11" Opacity="0.65"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="2,4"
+                        ToolTip.Tip="Peers you removed from the list"/>
+              </DataTemplate>
               <DataTemplate x:DataType="vm:PeerViewModel">
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="2,4" Opacity="{Binding RowOpacity}">
                   <Grid.ContextMenu>
                     <ContextMenu>
                       <MenuItem Header="Set nickname…" Click="SetNickname_Click" CommandParameter="{Binding}"/>
                       <MenuItem Header="Clear nickname" Click="ClearNickname_Click"
                                 CommandParameter="{Binding}" IsEnabled="{Binding HasNickname}"/>
+                      <MenuItem Header="Remove from list…" Click="RemoveFromList_Click"
+                                CommandParameter="{Binding}" IsVisible="{Binding CanRemoveFromList}"/>
+                      <MenuItem Header="Show in list" Click="ShowInList_Click"
+                                CommandParameter="{Binding}" IsVisible="{Binding CanShowInList}"/>
                     </ContextMenu>
                   </Grid.ContextMenu>
                   <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                            IsEnabled="{Binding CanTick}"
                             ToolTip.Tip="Include this peer when sending"/>
                   <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
                     <!-- The name gives way, never the dot: also beside an unread badge. -->
@@ -118,10 +134,12 @@
                                  VerticalAlignment="Center"/>
                       <Ellipse Grid.Column="1" Classes="peerStatus" Width="10" Height="10"
                                Fill="{Binding StatusBrush}" VerticalAlignment="Center"
+                               IsVisible="{Binding IsOnline}"
                                ToolTip.Tip="{Binding StatusName}"
                                AutomationProperties.Name="{Binding StatusName}"/>
                     </Grid>
-                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}"/>
                   </StackPanel>
                   <Border Grid.Column="2" IsVisible="{Binding HasUnread}" MinWidth="20" Height="20"
                           CornerRadius="10" Background="{DynamicResource SystemAccentColor}"
@@ -131,9 +149,9 @@
                   </Border>
                 </Grid>
               </DataTemplate>
-            </ListBox.ItemTemplate>
+            </ListBox.DataTemplates>
           </ListBox>
-          <TextBlock IsVisible="{Binding HasNoPeers}" IsHitTestVisible="False"
+          <TextBlock IsVisible="{Binding ShowSearching}" IsHitTestVisible="False"
                      Text="Searching the LAN…" TextAlignment="Center" TextWrapping="Wrap"
                      FontSize="12" Opacity="0.5" Margin="24,32,24,0" MaxWidth="200"
                      HorizontalAlignment="Center" VerticalAlignment="Top"/>
@@ -149,7 +167,7 @@
               <TextBlock Text="{Binding ConversationTitle}" FontSize="16" FontWeight="SemiBold"
                          TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center"/>
               <Ellipse x:Name="ConversationStatusDot" Width="10" Height="10"
-                       Fill="{Binding ConversationStatusBrush}" IsVisible="{Binding HasConversation}"
+                       Fill="{Binding ConversationStatusBrush}" IsVisible="{Binding ShowConversationStatus}"
                        VerticalAlignment="Center"
                        ToolTip.Tip="{Binding ConversationStatusName}"
                        AutomationProperties.Name="{Binding ConversationStatusName}"/>
@@ -333,10 +351,11 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBox x:Name="ComposeBox" Grid.Column="0" Text="{Binding ComposeText}" Watermark="Write a message…"
+              <TextBox x:Name="ComposeBox" Grid.Column="0" Text="{Binding ComposeText}" PlaceholderText="{Binding ComposeHint}"
+                       IsEnabled="{Binding CanCompose}"
                        AcceptsReturn="True" Height="76" TextWrapping="Wrap"
                        MinWidth="120" VerticalContentAlignment="Top"/>
-              <Button x:Name="EmojiButton" Grid.Column="1" Content="🙂" Width="36" Height="36"
+              <Button x:Name="EmojiButton" Grid.Column="1" Content="🙂" IsEnabled="{Binding CanCompose}" Width="36" Height="36"
                       VerticalAlignment="Bottom" ToolTip.Tip="Emoji" Padding="0"
                       AutomationProperties.Name="Emoji">
                 <Button.Flyout>

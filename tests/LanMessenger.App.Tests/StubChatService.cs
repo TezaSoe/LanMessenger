@@ -30,15 +30,34 @@ internal sealed class StubChatService : IChatService
     public event EventHandler<TransferProgress>? TransferProgressChanged;
 #pragma warning restore CS0067
 
-    public void Join(string nodeId, string userName, string host = "host") =>
-        PeerChanged?.Invoke(this, new PeerChange(new PeerInfo
+    private readonly Dictionary<string, PeerInfo> _joined = [];
+
+    /// <summary>What an earlier session saved.</summary>
+    public List<HistoryPeer> HistoryPeers { get; } = [];
+    public List<string> SentTo { get; } = [];
+    public List<string> MarkedRead { get; } = [];
+
+    public void Join(string nodeId, string userName, string host = "host")
+    {
+        var peer = new PeerInfo
         {
             NodeId = nodeId,
             UserName = userName,
             HostName = host,
             Os = "Linux",
             LastSeenUtc = DateTimeOffset.UtcNow.AddSeconds(1)
-        }, Removed: false, IsNew: true));
+        };
+        _joined[nodeId] = peer;
+        PeerChanged?.Invoke(this, new PeerChange(peer, Removed: false, IsNew: true));
+    }
+
+    public void Leave(string nodeId) =>
+        PeerChanged?.Invoke(this, new PeerChange(_joined[nodeId], Removed: true));
+
+    public void AddHistory(ChatMessage message) => _history.Add(message);
+
+    public Task<IReadOnlyList<HistoryPeer>> GetHistoryPeersAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<HistoryPeer>>(HistoryPeers);
 
     public void OfferIncoming(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);
 
@@ -51,8 +70,11 @@ internal sealed class StubChatService : IChatService
     }
 
     public Task<IReadOnlyList<ChatMessage>> SendTextAsync(IEnumerable<string> peerNodeIds, string text,
-        CancellationToken ct = default, DateTimeOffset? sentUtc = null) =>
-        Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        CancellationToken ct = default, DateTimeOffset? sentUtc = null)
+    {
+        SentTo.AddRange(peerNodeIds);
+        return Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+    }
 
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ChatMessage>>(_history.Where(m => m.PeerNodeId == peerNodeId).ToList());
@@ -65,7 +87,11 @@ internal sealed class StubChatService : IChatService
     public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
     public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
     public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
-    public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default) => Task.CompletedTask;
+    public Task MarkIncomingReadAsync(string peerNodeId, CancellationToken ct = default)
+    {
+        MarkedRead.Add(peerNodeId);
+        return Task.CompletedTask;
+    }
 
     public Task<IReadOnlyList<FileOfferDto>> SendFilesAsync(IEnumerable<string> peerNodeIds,
         IEnumerable<string> paths, CancellationToken ct = default, DateTimeOffset? createdUtc = null,

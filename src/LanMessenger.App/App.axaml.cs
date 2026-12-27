@@ -126,8 +126,11 @@ public partial class App : Application
                 // Nicknames are cosmetic; a bad file must not stop the app from starting.
             }
 
+            var knownPeers = new JsonKnownPeerStore(dataDirectory);
+            await knownPeers.LoadAsync();
+
             var viewModel = new MainViewModel(node, settings, logger: _activationLogger, nicknames: nicknames,
-                dataFolder: dataDirectory);
+                dataFolder: dataDirectory, knownPeers: knownPeers);
             AttachPopup(window, viewModel);
 
             node.Transfers.ConflictResolver = async (request, ct) =>
@@ -481,6 +484,23 @@ public partial class App : Application
         window.Activate();
         logger?.LogInformation("Show: done; visible={Visible}, state={State}, active={Active}.",
             window.IsVisible, window.WindowState, window.IsActive);
+    }
+
+    /// <summary>
+    /// The macOS application menu (App.axaml). A dialog needs a visible owner, so a window that is in the
+    /// tray is shown first.
+    /// </summary>
+    private void OnAppMenuAboutClick(object? sender, EventArgs e) => WithMainWindow(window => window.ShowAbout());
+
+    private void OnAppMenuSettingsClick(object? sender, EventArgs e) => WithMainWindow(window => window.ShowSettings());
+
+    private void WithMainWindow(Action<MainWindow> action)
+    {
+        // There is no main window yet while the "already running" question is open.
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow window })
+            return;
+        ShowWindow(window, _activationLogger);
+        action(window);
     }
 
     private void SetupTray(MainWindow window, IClassicDesktopStyleApplicationLifetime desktop, bool enabled)
