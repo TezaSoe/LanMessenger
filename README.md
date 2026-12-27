@@ -14,7 +14,7 @@ cloud, no configuration — start it on two machines on the same network and the
 ## Download
 
 Get the newest build from **[GitHub Releases](https://github.com/TezaSoe/LanMessenger/releases/latest)**.
-Each release has five packages; pick the runtime for your machine:
+Each release has six packages; pick the runtime for your machine:
 
 | Your machine | Download | What you get |
 | --- | --- | --- |
@@ -22,6 +22,12 @@ Each release has five packages; pick the runtime for your machine:
 | macOS Apple silicon | `LanMessenger-<version>-osx-arm64.zip` | `LAN Messenger.app` |
 | macOS Intel | `LanMessenger-<version>-osx-x64.zip` | `LAN Messenger.app` |
 | Linux x64 | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger`, a `.desktop` entry and an icon |
+| Linux ARM64 (see the note) | `LanMessenger-<version>-linux-arm64.tar.gz` | `LanMessenger`, a `.desktop` entry and an icon |
+
+**Linux ARM64 is not tested on a real device.** The automatic tests run on an ARM64 server without a
+screen, so the window, the tray icon and notifications are unchecked. It needs a 64-bit system: `uname -m`
+prints `aarch64`. Please report problems on
+[GitHub Issues](https://github.com/TezaSoe/LanMessenger/issues).
 
 ## Installing
 
@@ -187,7 +193,7 @@ Then set different discovery/hub ports for the second instance in Settings.
 Self-contained, single-file builds go to `artifacts/`:
 
 ```bash
-build/publish.sh                 # win-x64, win-arm64, linux-x64, osx-x64, osx-arm64
+build/publish.sh                 # all six runtimes in the table below
 build/publish.sh linux-x64       # one runtime
 VERSION=1.0.1 build/publish.sh   # override the VERSION file
 ```
@@ -199,7 +205,7 @@ pwsh build/publish.ps1           # win-x64, win-arm64
 | Runtime | Artifact | Notes |
 | --- | --- | --- |
 | `win-x64`, `win-arm64` | `LanMessenger-<version>-<rid>.zip` | `LanMessenger.exe`, no runtime install needed |
-| `linux-x64` | `LanMessenger-<version>-linux-x64.tar.gz` | `LanMessenger`, `LanMessenger.desktop`, `messenger.png` |
+| `linux-x64`, `linux-arm64` | `LanMessenger-<version>-<rid>.tar.gz` | `LanMessenger`, `LanMessenger.desktop`, `lanmessenger.png` |
 | `osx-x64`, `osx-arm64` | `LanMessenger-<version>-<rid>.zip` | `LAN Messenger.app` with `Info.plist` and an `.icns` icon |
 
 macOS bundles are built only on macOS (`sips`, `iconutil`, `codesign`); elsewhere those RIDs are
@@ -207,7 +213,7 @@ zipped as plain publish output.
 
 ### Releases
 
-Pushing a tag such as `v1.1.0` runs the full suite on three operating systems, packages all five runtimes
+Pushing a tag such as `v1.1.0` runs the full suite on Linux (x64 and ARM64), Windows and macOS, packages all six runtimes
 and creates a GitHub Release with the packages attached and the matching `CHANGELOG.md` entry as its
 notes. The workflow only gets `contents: write` in that last job. Do not publish the tag before the
 commit is on `master`.

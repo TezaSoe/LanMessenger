@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -65,6 +65,9 @@ jobs:
             shell: pwsh
           - os: ubuntu-latest
             rid: linux-x64
+            shell: bash
+          - os: ubuntu-24.04-arm
+            rid: linux-arm64
             shell: bash
           - os: macos-latest
             rid: osx-x64
@@ -140,6 +143,7 @@ jobs:
         run: |
           ls -lR dist
           expected="$(printf '%s\n' \
+            "LanMessenger-$VERSION-linux-arm64.tar.gz" \
             "LanMessenger-$VERSION-linux-x64.tar.gz" \
             "LanMessenger-$VERSION-osx-arm64.zip" \
             "LanMessenger-$VERSION-osx-x64.zip" \
@@ -147,7 +151,7 @@ jobs:
             "LanMessenger-$VERSION-win-x64.zip" | LC_ALL=C sort)"
           actual="$(ls -1 dist | LC_ALL=C sort)"
           if ! diff <(echo "$expected") <(echo "$actual"); then
-            echo "::error::dist/ does not contain exactly the five expected packages"
+            echo "::error::dist/ does not contain exactly the six expected packages"
             exit 1
           fi
 

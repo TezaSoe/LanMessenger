@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes self-contained, single-file releases of the messenger.
 #
-#   build/publish.sh                 # all five RIDs
+#   build/publish.sh                 # all six RIDs
 #   build/publish.sh linux-x64       # just one
 #   VERSION=0.2.0 build/publish.sh   # override the version baked into the binaries
 #
@@ -20,7 +20,7 @@ ICON_PNG="$ROOT/build/assets/lanmessenger.png"
 
 RIDS=("$@")
 if [ ${#RIDS[@]} -eq 0 ]; then
-    RIDS=(win-x64 win-arm64 linux-x64 osx-x64 osx-arm64)
+    RIDS=(win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64)
 fi
 
 mkdir -p "$ARTIFACTS"

@@ -27,6 +27,8 @@ because the default ports changed. If you opened ports by hand in a firewall or 
 - **Retry for offers that did not arrive** — the card says "Not delivered" instead of being lost.
 - **Offer lifetime** — Settings: 1 hour, 24 hours (default, was 30 minutes), 7 days or no limit. It is the
   time to answer an offer; an accepted transfer never expires.
+- **Linux ARM64 package** — `linux-arm64`, for example for a Raspberry Pi with a 64-bit system. The automatic
+  tests run on ARM64, but the app is not tested on a real device yet.
 - **Start at login** — a checkbox in Settings, off by default. The app starts in the tray. No
   administrator rights are needed. On macOS the app must be in a fixed place such as `/Applications`.
 - **Conversations with offline peers** — everyone you ever talked to stays in the peer list, below the
