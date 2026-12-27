@@ -82,6 +82,40 @@ public class HeaderLayoutTests
         window.Close();
     }
 
+    [AvaloniaFact]
+    public void Header_labels_follow_the_width_and_the_button_height_does_not()
+    {
+        var settings = new AppSettings { UserName = "Ada" };
+        var window = new MainWindow
+        {
+            Width = 1020, Height = 700, DataContext = new MainViewModel(new HeaderChat(settings), settings)
+        };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var buttons = new[] { "AttachFilesButton", "AttachFolderButton", "RetryButton", "SettingsButton" }
+            .Select(name => window.FindControl<Button>(name)!).ToList();
+
+        Assert.Equal("Attach files…|Attach folder…|Retry queue|Settings",
+            string.Join("|", buttons.Select(b => b.Content)));
+        Assert.All(buttons, b => Assert.Null(ToolTip.GetTip(b)));
+        var height = buttons[0].Bounds.Height;
+        Assert.True(height >= 30, $"height {height}");
+
+        window.Width = 820;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("Files…|Folder…|Retry|Settings", string.Join("|", buttons.Select(b => b.Content)));
+        Assert.All(buttons, b => Assert.False(string.IsNullOrEmpty(ToolTip.GetTip(b) as string)));
+        Assert.All(buttons, b => Assert.Equal(height, b.Bounds.Height));
+
+        window.Width = 1020;
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("Attach files…", buttons[0].Content);
+        Assert.Null(ToolTip.GetTip(buttons[0]));
+        window.Close();
+    }
+
     private static Avalonia.Rect BoundsInWindow(Avalonia.Controls.Control control, Avalonia.Controls.Window window)
     {
         var topLeft = control.TranslatePoint(new Avalonia.Point(0, 0), window);

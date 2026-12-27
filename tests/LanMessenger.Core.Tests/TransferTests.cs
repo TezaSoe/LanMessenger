@@ -1062,6 +1062,36 @@ public class TransferTests
     }
 
     [Fact]
+    public async Task The_senders_own_cancel_never_comes_back_as_cancelled_by_the_sender()
+    {
+        var (cluster, a, b) = await PairAsync();
+        await using var _ = cluster;
+        var source = Path.Combine(cluster.Root, "src", "own-cancel.txt");
+        await CreateFileAsync(source, 128);
+        var offer = await OfferAsync(a, b, source);
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<(string State, string? Error)>();
+        a.Transfers.ProgressChanged += (_, p) =>
+        {
+            if (p.TransferId == offer.TransferId)
+                seen.Enqueue((p.State, p.Error));
+        };
+
+        // What an older peer sends back, before our own report is made.
+        a.Events.RaiseTransferStatus(new TransferStatus
+        {
+            TransferId = offer.TransferId,
+            FromNodeId = b.Self.NodeId,
+            State = TransferStates.CancelledBySender,
+            FileName = "own-cancel.txt",
+            Error = "Cancelled by the sender"
+        });
+        await a.Transfers.CancelOutgoingAsync(offer.TransferId);
+        await AssertStoredStateAsync(b, a.Self.NodeId, offer.TransferId, TransferStates.CancelledBySender);
+
+        Assert.Equal((TransferStates.Cancelled, "Cancelled by you"), Assert.Single(seen));
+    }
+
+    [Fact]
     public async Task A_status_that_arrives_right_after_the_senders_cancel_does_not_reopen_the_saved_card()
     {
         var (cluster, a, b) = await PairAsync();

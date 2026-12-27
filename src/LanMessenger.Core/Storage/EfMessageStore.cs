@@ -204,6 +204,26 @@ public sealed class EfMessageStore(IDbContextFactory<MessengerDbContext> factory
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyList<HistoryPeer>> GetPeersAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var newest = await db.Messages
+            .GroupBy(m => m.PeerNodeId)
+            .Select(g => new { NodeId = g.Key, Last = g.Max(m => m.TimestampUnixMs) })
+            .ToListAsync(ct).ConfigureAwait(false);
+        var peers = new List<HistoryPeer>();
+        foreach (var peer in newest)
+        {
+            var name = await db.Messages
+                .Where(m => m.PeerNodeId == peer.NodeId && m.PeerName != "")
+                .OrderByDescending(m => m.TimestampUnixMs)
+                .Select(m => m.PeerName)
+                .FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            peers.Add(new HistoryPeer(peer.NodeId, name ?? "", DateTimeOffset.FromUnixTimeMilliseconds(peer.Last)));
+        }
+        return peers;
+    }
+
     private static MessageRecord ToRecord(ChatMessage message) => new()
     {
         Id = message.Id,

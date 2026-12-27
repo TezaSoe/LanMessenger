@@ -3,6 +3,15 @@
              x:Class="LanMessenger.App.App"
              Name="LAN Messenger"
              RequestedThemeVariant="Default">
+  <!-- The macOS application menu; without it Avalonia puts "About Avalonia" there. Avalonia adds
+       Services, Hide, Show All and Quit (⌘Q) below these items by itself. Other systems ignore it. -->
+  <NativeMenu.Menu>
+    <NativeMenu>
+      <NativeMenuItem Header="About LAN Messenger" Click="OnAppMenuAboutClick"/>
+      <NativeMenuItemSeparator/>
+      <NativeMenuItem Header="Settings…" Gesture="Cmd+OemComma" Click="OnAppMenuSettingsClick"/>
+    </NativeMenu>
+  </NativeMenu.Menu>
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Button">

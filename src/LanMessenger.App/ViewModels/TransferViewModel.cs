@@ -13,13 +13,16 @@ public partial class TransferViewModel : ObservableObject
     private readonly IChatService _chat;
     private readonly IFileLauncher _launcher;
     private readonly INicknameStore? _nicknames;
+    private readonly Func<string, string?>? _currentName;
 
     public TransferViewModel(IChatService chat, Guid transferId, string title, string peerName, string peerNodeId,
-        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null, INicknameStore? nicknames = null)
+        bool incoming, DateTimeOffset timestamp, IFileLauncher? launcher = null, INicknameStore? nicknames = null,
+        Func<string, string?>? currentName = null)
     {
         _chat = chat;
         _launcher = launcher ?? new PlatformFileLauncher();
         _nicknames = nicknames;
+        _currentName = currentName;
         TransferId = transferId;
         Title = title;
         PeerName = peerName;
@@ -36,9 +39,11 @@ public partial class TransferViewModel : ObservableObject
     public bool IsIncoming { get; }
 
     /// <summary>Who the timeline says sent it: a received transfer names the peer, a sent one says You.</summary>
-    public string Sender => IsIncoming ? _nicknames?.GetNickname(PeerNodeId) ?? PeerName : "You";
+    public string Sender => IsIncoming
+        ? _nicknames?.GetNickname(PeerNodeId) ?? _currentName?.Invoke(PeerNodeId) ?? PeerName
+        : "You";
 
-    /// <summary>Re-reads the local nickname after it was set or cleared.</summary>
+    /// <summary>Re-reads the name after the peer changed it, or after a nickname was set or cleared.</summary>
     public void RefreshSender() => OnPropertyChanged(nameof(Sender));
 
     public DateTimeOffset Timestamp { get; }
@@ -58,6 +63,8 @@ public partial class TransferViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanRetryOutgoing))]
     [NotifyPropertyChangedFor(nameof(CanShowInFolder))]
     [NotifyPropertyChangedFor(nameof(SavedFileMissing))]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
     private string _state;
 
     [ObservableProperty]
@@ -103,9 +110,16 @@ public partial class TransferViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(HasNotice))]
     private string? _error;
 
-    public bool HasError => !string.IsNullOrEmpty(Error);
+    private bool IsCancelled => State is "cancelled" or "cancelledBySender" or "cancelledByReceiver";
+
+    /// <summary>Something went wrong: shown in red. A cancel is somebody's decision, not an error.</summary>
+    public bool HasError => !string.IsNullOrEmpty(Error) && !IsCancelled;
+
+    /// <summary>Who cancelled, in the normal colour, unless the state at the top right already says it.</summary>
+    public bool HasNotice => !string.IsNullOrEmpty(Error) && IsCancelled && Error != StateLabel;
     public bool HasSavedPath => !string.IsNullOrEmpty(SavedPath);
 
     // A single file is saved as that file, a folder transfer as its folder: both are real.

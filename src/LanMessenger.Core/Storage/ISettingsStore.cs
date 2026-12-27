@@ -30,6 +30,10 @@ public interface IMessageStore
     Task<IReadOnlyList<ChatMessage>> GetRecentAsync(int limit = 200, CancellationToken ct = default);
     Task<IReadOnlyList<ChatMessage>> GetPendingAsync(CancellationToken ct = default);
     Task DeleteMessageAsync(Guid messageId, CancellationToken ct = default);
+
+    /// <summary>Every peer with at least one saved message.</summary>
+    Task<IReadOnlyList<HistoryPeer>> GetPeersAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<HistoryPeer>>([]);
 }
 
 public sealed class JsonSettingsStore : ISettingsStore

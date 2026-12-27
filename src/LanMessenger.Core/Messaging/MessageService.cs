@@ -169,6 +169,8 @@ public sealed class MessageService : IAsyncDisposable
         CancellationToken ct = default) =>
         _store.GetConversationRangeAsync(peerNodeId, from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds(), ct);
 
+    public Task<IReadOnlyList<HistoryPeer>> GetPeersAsync(CancellationToken ct = default) => _store.GetPeersAsync(ct);
+
     private async Task DeliverAsync(ChatMessage message, PeerInfo peer, CancellationToken ct)
     {
         if (!_inFlight.TryAdd(message.Id, 0))

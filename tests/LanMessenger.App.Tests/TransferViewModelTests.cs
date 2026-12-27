@@ -103,6 +103,31 @@ public class TransferViewModelTests
     }
 
     [AvaloniaFact]
+    public void A_cancel_names_who_cancelled_once_and_is_not_shown_as_an_error()
+    {
+        using var chat = new TestChat();
+        TransferViewModel Card(bool incoming, string state, string error) =>
+            new(chat, Guid.NewGuid(), "file.zip", "Alice", "node-a", incoming, DateTimeOffset.Now)
+            {
+                State = state,
+                Error = error
+            };
+
+        var own = Card(incoming: false, "cancelled", "Cancelled by you");
+        Assert.Equal("Cancelled", own.StateLabel);
+        Assert.True(own.HasNotice);
+        Assert.False(own.HasError);
+
+        // The label says it already; the same words are not repeated below.
+        var other = Card(incoming: true, "cancelledBySender", "Cancelled by the sender");
+        Assert.Equal(other.Error, other.StateLabel);
+        Assert.False(other.HasNotice);
+        Assert.False(other.HasError);
+
+        Assert.True(Card(incoming: true, "failed", "Disk full").HasError);
+    }
+
+    [AvaloniaFact]
     public void A_completed_file_kept_beside_another_can_be_shown_in_folder()
     {
         // "Keep both" saves "report (1).txt"; the card used to point at the folder, report the file

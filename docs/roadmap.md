@@ -19,7 +19,7 @@ number.
    SignalR.
    *Depends on: 2 for the group case* (a 1:1 board can start without it). The board is a new message
    type, so it also leans on the conversation model staying open to new item types.
-4. **System audio recording** — record calls and meetings held in other apps (Zoom, Teams, LINE, browser
+4. **System audio recording** — record calls and meetings held in other apps (including browser
    calls) and anything else the computer plays. It captures the output stream via loopback (so it works
    with headphones and needs no speaker) and mixes in the microphone for the user's own voice, with the
    option to capture a single app: Windows process loopback, macOS 14.2+ Core Audio process taps /

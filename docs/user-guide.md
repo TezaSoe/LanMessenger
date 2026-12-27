@@ -3,9 +3,9 @@
 ## First run
 
 Start the app. It asks for your display name (the Windows/macOS user name by default) and immediately
-starts announcing itself on the local network. Every other machine on the same subnet running LAN
-LAN Messenger appears in the peer list within a few seconds; a peer disappears after about 15 seconds of
-silence.
+starts announcing itself on the local network. Every other machine on the same subnet running
+LAN Messenger appears in the peer list within a few seconds; a peer counts as offline after about
+15 seconds of silence.
 
 The settings, the SQLite database with messages and transfers, and the logs all live in the data
 folder shown in **Help → About**:
@@ -26,7 +26,7 @@ Every message shows its state:
 - **Delivered** — the receiver's app has stored it.
 - **Read** — the receiver has that conversation open in an active window.
 
-If the peer is offline the message stays in the outbox and is retried every 10 seconds; a failed
+If a message cannot be delivered it stays in the outbox and is retried every 10 seconds; a failed
 message offers **Retry**.
 
 New messages appear as items in the timeline; the view follows them when you are at the bottom and
@@ -39,6 +39,30 @@ leaves the picker open; `Ctrl+Z` undoes the insertion in one step. Joined emoji 
 skin tones and flags are kept whole in previews, search and exports. The recent list is stored in
 `recent-emoji.json` in the data folder; a corrupt file starts the list empty without affecting the
 app.
+
+## Offline peers
+
+Everyone you have a message or file with stays in the peer list. Peers that are not on the LAN are below
+the online ones under **OFFLINE**, with their host name and when they were last seen. A peer you never
+talked to leaves the list when it goes offline.
+
+Click an offline peer to read its conversation. Search, the From/To range and export work as usual. The
+message box says "Bob is offline" and nothing can be sent until the peer is back; it then moves up by
+itself, and an open conversation stays open. If you ticked several peers, a message goes only to those
+that are online, and the To line names the others.
+
+**Remove from list…** in the right-click menu of an offline peer hides it after a question. Nothing is
+deleted. **Hidden (n) ▸** at the end of the list shows the removed peers: click one to read its
+conversation, or right-click it and choose **Show in list**. A removed peer returns by itself when it is
+online again.
+
+When a peer changes its name, the whole conversation shows the new one, and for 7 days the title also
+shows the old one, for example "Robert (was Bob)". A nickname you set is always shown as it is. After a
+new installation of the system, or when its data folder was deleted, a computer counts as a new peer, so
+the same name can be in the list twice; the host name and the time help to tell them apart.
+
+The names, hosts and times are stored only on this computer, in `known-peers.json` in the data folder.
+If that file is missing or damaged, the list is built again from the saved messages.
 
 ## Presence
 

@@ -75,7 +75,8 @@ flowchart LR
 
 SQLite via EF Core, one database in the data folder: `Messages` (with per-message state), `Transfers`
 (with per-offer expiry and lifetime columns, including the `undelivered` state), `TransferFiles` (one row per offered file: relative
-path, size, SHA-256, download token, local path and write time), `Peers` is in memory only.
+path, size, SHA-256, download token, local path and write time). The registry of online peers is in memory
+only; `known-peers.json` keeps the last name, host, time and hidden mark of every peer seen.
 File offers are saved with their files in one transaction before a card is shown, on both sides, and
 put back into memory at startup before the hub accepts connections. Access tokens are cleared once
 a transfer can no longer be downloaded; file names and local paths stay in the local database and

@@ -40,6 +40,28 @@ public partial class MainWindow : Window
         ExportTo.SelectedDate = DateTimeOffset.Now;
         AddHandler(KeyDownEvent, OnPasteFiles, RoutingStrategies.Tunnel);
         BuildEmojiPicker();
+        SizeChanged += (_, e) => UpdateHeaderLabels(e.NewSize.Width);
+    }
+
+    /// <summary>From this window width on, the full button labels fit beside a readable status line.</summary>
+    private const double FullHeaderLabelsFrom = 960;
+
+    /// <summary>
+    /// Only the words change with the width. The buttons keep their font, padding and height.
+    /// </summary>
+    private void UpdateHeaderLabels(double width)
+    {
+        var full = width >= FullHeaderLabelsFrom;
+        Label(AttachFilesButton, "Attach files…", "Files…", "Attach files");
+        Label(AttachFolderButton, "Attach folder…", "Folder…", "Attach a folder");
+        Label(RetryButton, "Retry queue", "Retry", "Retry queued messages");
+        Label(SettingsButton, "Settings", "Settings", "Open settings");
+
+        void Label(Button button, string fullText, string shortText, string tip)
+        {
+            button.Content = full ? fullText : shortText;
+            ToolTip.SetTip(button, full ? null : tip);
+        }
     }
 
     private readonly string _dataFolder;
@@ -349,6 +371,8 @@ public partial class MainWindow : Window
         }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
+    internal void ShowNewestMessage() => ScrollToEnd();
+
     private void ShowNewMessages(bool show) => NewMessagesButton.IsVisible = show;
 
     private async Task LoadOlderAsync()
@@ -468,9 +492,50 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSettingsClick(object? sender, RoutedEventArgs e)
+    /// <summary>
+    /// The arrow keys pass over a row that is not focusable, so they go from the online peers to the
+    /// offline ones, and the "OFFLINE" caption does not light up under the pointer.
+    /// </summary>
+    private void OnPeerRowPrepared(object? sender, ContainerPreparedEventArgs e)
     {
-        if (_viewModel is null)
+        var item = PeerList.Items[e.Index];
+        e.Container.Focusable = item is PeerViewModel;
+        e.Container.IsHitTestVisible = item is not OfflineHeaderViewModel;
+    }
+
+    /// <summary>Asks first: the peer goes to "Hidden", the messages stay.</summary>
+    private async void RemoveFromList_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { CommandParameter: PeerViewModel peer } || _viewModel is null)
+            return;
+        await WithDialogAsync(async () =>
+        {
+            if (await ConfirmWindow.AskAsync(this, "Remove from list", $"Remove {peer.Name} from the list?",
+                    $"The messages stay saved and come back when {peer.Name} is online again.", "Remove"))
+                await _viewModel.RemoveFromListAsync(peer);
+        });
+    }
+
+    private async void ShowInList_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { CommandParameter: PeerViewModel peer } && _viewModel is not null)
+            await _viewModel.ShowInListAsync(peer);
+    }
+
+    /// <summary>The macOS menu bar stays usable while a dialog is open; bring that dialog forward instead.</summary>
+    private bool ActivateOpenDialog()
+    {
+        if (OwnedWindows.LastOrDefault() is not { } dialog)
+            return false;
+        dialog.Activate();
+        return true;
+    }
+
+    private void OnSettingsClick(object? sender, RoutedEventArgs e) => ShowSettings();
+
+    internal void ShowSettings()
+    {
+        if (_viewModel is null || ActivateOpenDialog())
             return;
         _ = WithDialogAsync(async () =>
         {
@@ -483,8 +548,13 @@ public partial class MainWindow : Window
     private void OnExitClick(object? sender, RoutedEventArgs e) =>
         (Avalonia.Application.Current as App)?.ExitApplication();
 
-    private void OnAboutClick(object? sender, RoutedEventArgs e) =>
-        _ = WithDialogAsync(async () => await new AboutWindow(_viewModel?.Settings).ShowDialog(this));
+    private void OnAboutClick(object? sender, RoutedEventArgs e) => ShowAbout();
+
+    internal void ShowAbout()
+    {
+        if (!ActivateOpenDialog())
+            _ = WithDialogAsync(async () => await new AboutWindow(_viewModel?.Settings).ShowDialog(this));
+    }
 
     /// <summary>Asks the user how to resolve a name that already exists on disk.</summary>
     public async Task<LanMessenger.Core.Transfers.NameConflictDecision> AskNameConflictAsync(
@@ -562,6 +632,8 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+            // Nobody reads a conversation in the tray, whether or not the system reports the focus loss.
+            _viewModel.SetWindowActive(false);
         }
     }
 

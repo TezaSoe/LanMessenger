@@ -5,15 +5,16 @@
         x:DataType="vm:SettingsViewModel"
         Title="Settings" Width="560" Height="680"
         WindowStartupLocation="CenterOwner">
-  <DockPanel Margin="20">
+  <DockPanel Margin="20,20,28,20">
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
                 Spacing="8" Margin="0,16,0,0">
       <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick"/>
       <Button x:Name="SaveButton" Content="Save" Classes="primary" Click="OnSaveClick"/>
     </StackPanel>
 
-    <ScrollViewer>
-      <StackPanel Spacing="14">
+    <!-- The scroll bar has its own column at the window edge. With auto-hide it would lie on the fields. -->
+    <ScrollViewer x:Name="SettingsScroll" AllowAutoHide="False" Margin="0,0,-24,0">
+      <StackPanel x:Name="SettingsFields" Spacing="14" Margin="0,0,8,0">
         <TextBlock Text="Identity" FontWeight="Bold"/>
         <StackPanel Spacing="4">
           <TextBlock Text="Display name"/>

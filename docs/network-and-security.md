@@ -5,8 +5,7 @@
 | Port | Protocol | Purpose | Configurable |
 | --- | --- | --- | --- |
 | 24700 | UDP (broadcast + unicast reply) | discovery: announce, reply, heartbeat, BYE | Settings → discovery port |
-| 24701 | TCP (HTTP + WebSocket) | SignalR hub: messages, receipts, offers, progress | Settings → message port |
-| ephemeral | TCP | the sender's file stream endpoint, one per outgoing transfer session | no (chosen by the OS) |
+| 24701 | TCP (HTTP + WebSocket) | SignalR hub: messages, receipts, offers, progress; file downloads | Settings → message port |
 
 Incoming file downloads are authenticated with the LAN key (when one is set) and a per-request
 signature with a timestamp; the hub rejects calls the same way. Every offered file carries its own

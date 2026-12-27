@@ -22,7 +22,30 @@ public partial class PeerViewModel : ObservableObject
     private string? _nickname;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanTick))]
     private bool _isSelected;
+
+    /// <summary>On the LAN now. An offline peer is listed for its history.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    [NotifyPropertyChangedFor(nameof(CanTick))]
+    [NotifyPropertyChangedFor(nameof(RowOpacity))]
+    [NotifyPropertyChangedFor(nameof(CanRemoveFromList))]
+    [NotifyPropertyChangedFor(nameof(CanShowInList))]
+    private bool _isOnline = true;
+
+    /// <summary>Removed from the list by the user; only ever true for an offline peer.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowOpacity))]
+    [NotifyPropertyChangedFor(nameof(CanRemoveFromList))]
+    [NotifyPropertyChangedFor(nameof(CanShowInList))]
+    private bool _isHidden;
+
+    /// <summary>A tick on a peer that went offline can still be taken away, but not set.</summary>
+    public bool CanTick => IsOnline || IsSelected;
+    public bool CanRemoveFromList => !IsOnline && !IsHidden;
+    public bool CanShowInList => !IsOnline && IsHidden;
+    public double RowOpacity => IsOnline ? 1 : IsHidden ? 0.45 : 0.65;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUnread))]
@@ -68,9 +91,23 @@ public partial class PeerViewModel : ObservableObject
     public string Os => Peer.Os;
 
     /// <summary>The detail line keeps the real name visible when a nickname hides it.</summary>
-    public string Detail => HasNickname
-        ? $"{Peer.UserName} · {Peer.HostName} · {Peer.Os}"
-        : $"{Peer.HostName} · {Peer.Os}";
+    public string Detail => string.Join(" · ", new[]
+    {
+        HasNickname ? Peer.UserName : "",
+        Peer.HostName,
+        IsOnline ? Peer.Os : LastSeen(Peer.LastSeenUtc)
+    }.Where(part => part.Length > 0));
+
+    /// <summary>Time today, the word yesterday, or the date.</summary>
+    private static string LastSeen(DateTimeOffset utc)
+    {
+        var local = utc.ToLocalTime();
+        return local.Date == DateTime.Today
+            ? $"last seen {local:HH:mm}"
+            : local.Date == DateTime.Today.AddDays(-1)
+                ? "last seen yesterday"
+                : $"last seen {local:yyyy-MM-dd}";
+    }
 
     public bool HasUnread => Unread > 0;
     public string UnreadText => Unread > 99 ? "99+" : Unread.ToString();

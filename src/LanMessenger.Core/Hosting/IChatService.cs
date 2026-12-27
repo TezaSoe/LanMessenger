@@ -41,6 +41,10 @@ public interface IChatService
     Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from, DateTimeOffset to,
         CancellationToken ct = default) =>
         GetConversationAsync(peerNodeId, ct);
+    /// <summary>Every peer with a saved message or transfer, online or not, with its newest saved name.</summary>
+    Task<IReadOnlyList<HistoryPeer>> GetHistoryPeersAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<HistoryPeer>>([]);
+
     Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default);
 
     /// <summary>

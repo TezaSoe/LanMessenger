@@ -49,6 +49,25 @@ public class MessagingTests
     }
 
     [Fact]
+    public async Task Both_sides_list_each_other_as_a_peer_with_history_after_a_message()
+    {
+        await using var cluster = new TestCluster();
+        var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort());
+        var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a]);
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+            a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
+        Assert.Empty(await a.GetHistoryPeersAsync());
+
+        await a.SendTextAsync([b.Self.NodeId], "hello");
+
+        Assert.True(await TestCluster.WaitUntilAsync(async () => (await b.GetHistoryPeersAsync()).Count == 1));
+        var bob = Assert.Single(await a.GetHistoryPeersAsync());
+        Assert.Equal((b.Self.NodeId, "Bob"), (bob.NodeId, bob.Name));
+        var alice = Assert.Single(await b.GetHistoryPeersAsync());
+        Assert.Equal((a.Self.NodeId, "Alice"), (alice.NodeId, alice.Name));
+    }
+
+    [Fact]
     public async Task Message_is_delivered_acknowledged_and_persisted()
     {
         await using var cluster = new TestCluster();

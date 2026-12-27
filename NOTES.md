@@ -1,6 +1,6 @@
 # LAN Messenger — status notes
 
-Cross-platform, serverless LAN messenger (IP Messenger style) on .NET 10. Every node hosts a
+Cross-platform, serverless LAN messenger on .NET 10. Every node hosts a
 SignalR hub on Kestrel and also connects out to peers' hubs. Branch: `revive-crossplatform`.
 
 ## Status
@@ -49,14 +49,15 @@ the SignalR client, so `HubConnectionPoolTests` proves this with fake connection
 
 Phase 7 — packaging and CI (done in this tree):
 - `build/publish.sh` (bash) and `build/publish.ps1` (PowerShell) publish self-contained
-  single-file builds for `win-x64`, `win-arm64`, `linux-x64`, `osx-x64`, `osx-arm64` into
+  single-file builds for `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`,
+  `osx-arm64` into
   `artifacts/`; the version comes from `VERSION` (default `0.1.0`).
 - macOS: `.app` bundle built on macOS only — `build/macos/Info.plist` (with
   `NSLocalNetworkUsageDescription`), `.icns` from `build/assets/messenger.png` via sips/iconutil,
   ad-hoc `codesign`, zipped with `ditto`. Elsewhere the osx RIDs are zipped as plain output.
 - Linux: tar.gz with `LanMessenger`, `LanMessenger.desktop` and `lanmessenger.png`. Windows: zip.
-- `.github/workflows/ci.yml`: build + test on Ubuntu/Windows/macOS on every push and PR;
-  packaging matrix for the five RIDs on `v*` tags and manual runs, each uploaded as an artifact.
+- `.github/workflows/ci.yml`: build + test on Ubuntu (x64 and ARM64)/Windows/macOS on every push and PR;
+  packaging matrix for the six RIDs on `v*` tags and manual runs, each uploaded as an artifact.
 - `README.md`: requirements, ports, run, two instances locally, publishing and Gatekeeper notes.
 
 ## Remaining
@@ -99,7 +100,7 @@ implemented yet.
    the outbox. Depends on: nothing new. Base for every group feature below (3, 5, 6, 8).
 3. Whiteboard — a shared real-time drawing board in a 1:1 or group conversation, strokes over SignalR.
    Depends on: 2 for the group case; 1:1 can start without it.
-4. System audio recording — record calls and meetings held in other apps (Zoom, Teams, LINE, browser
+4. System audio recording — record calls and meetings held in other apps (including browser
    calls) and anything the computer plays: capture the output stream via loopback (works with headphones,
    no speaker needed) and mix in the microphone for the user's own voice; optionally capture a single app
    (Windows process loopback, macOS 14.2+ Core Audio process taps / ScreenCaptureKit audio, Linux

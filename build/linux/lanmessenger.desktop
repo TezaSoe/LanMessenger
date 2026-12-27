@@ -2,7 +2,7 @@
 Type=Application
 Name=LAN Messenger
 GenericName=LAN Messenger
-Comment=Serverless LAN messenger (IP Messenger style)
+Comment=Serverless messenger for your local network
 Exec=LanMessenger
 Icon=lanmessenger
 Terminal=false
