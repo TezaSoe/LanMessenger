@@ -6,7 +6,7 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ## [Unreleased]
 
-## [1.1.0] - 2026-12-16
+## [1.1.0] - 2026-12-27
 
 **Update all computers at the same time.** Version 1.1.0 and version 1.0.0 do not see each other,
 because the default ports changed. If you opened ports by hand in a firewall or router, open
