@@ -1,6 +1,6 @@
 # LAN Messenger — status notes
 
-Cross-platform, serverless LAN messenger (IP Messenger style) on .NET 10. Every node hosts a
+Cross-platform, serverless LAN messenger on .NET 10. Every node hosts a
 SignalR hub on Kestrel and also connects out to peers' hubs. Branch: `revive-crossplatform`.
 
 ## Status
@@ -99,7 +99,7 @@ implemented yet.
    the outbox. Depends on: nothing new. Base for every group feature below (3, 5, 6, 8).
 3. Whiteboard — a shared real-time drawing board in a 1:1 or group conversation, strokes over SignalR.
    Depends on: 2 for the group case; 1:1 can start without it.
-4. System audio recording — record calls and meetings held in other apps (Zoom, Teams, LINE, browser
+4. System audio recording — record calls and meetings held in other apps (including browser
    calls) and anything the computer plays: capture the output stream via loopback (works with headphones,
    no speaker needed) and mix in the microphone for the user's own voice; optionally capture a single app
    (Windows process loopback, macOS 14.2+ Core Audio process taps / ScreenCaptureKit audio, Linux

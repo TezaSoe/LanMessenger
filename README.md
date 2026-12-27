@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/TezaSoe/LanMessenger?label=download)](https://github.com/TezaSoe/LanMessenger/releases/latest)
 
-A serverless messenger for your local network, in the spirit of [IP Messenger](https://ipmsg.org).
+A serverless messenger for your local network.
 Every node is both a client and a server: peers find each other over UDP broadcast and messages,
 files and folders travel directly between the machines on plain HTTP/WebSocket. No account, no
 cloud, no configuration — start it on two machines on the same network and they see each other.
