@@ -1,4 +1,5 @@
 using LanMessenger.Core.Hubs;
+using LanMessenger.Core.Messaging;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
 using LanMessenger.Core.Storage;
@@ -20,6 +21,12 @@ public interface IChatService
 
     /// <summary>The user's own reported presence changed (manual pick, automatic idle, or settings).</summary>
     event EventHandler? SelfStatusChanged { add { } remove { } }
+
+    /// <summary>A peer started or stopped writing to this user.</summary>
+    event EventHandler<PeerTyping>? PeerTypingChanged { add { } remove { } }
+
+    /// <summary>Tells one peer that this user is writing or stopped. Only a hint: a failure is ignored.</summary>
+    Task NotifyTypingAsync(string peerNodeId, bool typing) => Task.CompletedTask;
 
     /// <summary>
     /// Sends text to each peer. <paramref name="sentUtc"/> is the moment the user pressed Send, so the

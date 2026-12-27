@@ -41,6 +41,10 @@ public partial class PeerViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanShowInList))]
     private bool _isHidden;
 
+    /// <summary>The peer is writing to this user right now.</summary>
+    [ObservableProperty]
+    private bool _isTyping;
+
     /// <summary>A tick on a peer that went offline can still be taken away, but not set.</summary>
     public bool CanTick => IsOnline || IsSelected;
     public bool CanRemoveFromList => !IsOnline && !IsHidden;

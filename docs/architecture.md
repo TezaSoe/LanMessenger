@@ -26,6 +26,7 @@ flowchart LR
 | Hub | `LanMessenger.Core/Hubs/LanMessengerHub` (ASP.NET Core SignalR on Kestrel) | messaging, receipts, offers, transfer signalling |
 | Hub client | `LanMessenger.Core/Peers/HubConnectionPool` | outgoing connections per peer, connect timeouts |
 | Messaging | `LanMessenger.Core/Messaging/MessageService` | store, outbox, retry, delivery states |
+| Typing notices | `LanMessenger.Core/Messaging/TypingNotifier` | tells one peer that the user writes; not stored, not retried |
 | Transfers | `LanMessenger.Core/Transfers/FileTransferService` | offer/accept, streaming, resume, SHA-256, stall timeout |
 | Storage | `LanMessenger.Core/Storage` (EF Core + SQLite) | messages, transfers, settings JSON |
 | Updates | `LanMessenger.Core/Updates` | GitHub release check, semantic version compare |
@@ -35,7 +36,7 @@ flowchart LR
 1. The UI calls `IChatService.SendTextAsync`.
 2. `MessageService` stores the message and tries the outbox immediately.
 3. For each peer it asks `HubConnectionPool` for a **connected** connection (connecting or
-   reconnecting ones are skipped and disposed) and invokes `SendMessage`.
+   reconnecting ones are not used; one caller per peer opens a new one and the others wait for it) and invokes `SendMessage`.
 4. The receiver's hub stores the message (`Delivered`), raises `MessageReceived`, and only then
    sends an ACK. A message is `Read` only when the conversation is open in an active window.
 5. If no connection is available the message stays `Pending`; a 10 s timer retries the outbox.

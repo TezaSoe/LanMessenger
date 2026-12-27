@@ -69,7 +69,9 @@ public sealed class TestCluster : IAsyncDisposable
             DownloadDirectory = Path.Combine(dataDir ?? Path.Combine(Root, name), "Downloads"),
             EnableBroadcast = false,
             HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(150),
-            PeerTimeout = TimeSpan.FromSeconds(2),
+            // Not shorter than in the app: a busy CI machine can stand still for seconds, and an expired
+            // peer loses its connection in the middle of a call. Tests about expiry move a fake clock.
+            PeerTimeout = TimeSpan.FromSeconds(15),
             // A busy CI machine can need more than the app's 5 seconds for a loopback connect.
             ConnectTimeout = TimeSpan.FromSeconds(30),
             LanKey = lanKey,

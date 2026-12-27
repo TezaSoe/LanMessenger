@@ -6,6 +6,20 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **"Alice is typing…"** — shown at the top of the conversation while a peer writes to you, and as "…"
+  beside the name in the peer list. Only that somebody writes is sent, never the text, and only in a
+  conversation with one recipient. Turn off your own in Settings: **Show when I'm typing**. Both computers
+  need this version; with 1.1.0 everything else works as before.
+
+### Fixed
+
+- A file offer could say "Not delivered" although the peer received it, when two things used a new
+  connection to the same peer at the same moment.
+- A peer that does not answer no longer holds up messages to other peers while a connection to it is tried.
+- An offer that fails because the connection closed now says so instead of "A task was canceled."
+
 ## [1.1.0] - 2026-12-27
 
 **Update all computers at the same time.** Version 1.1.0 and version 1.0.0 do not see each other,

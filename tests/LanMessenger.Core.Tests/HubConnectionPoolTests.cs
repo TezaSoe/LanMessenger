@@ -249,4 +249,76 @@ public class HubConnectionPoolTests
 
         await pool.DisposeAsync();
     }
+
+    /// <summary>A connection whose handshake the test finishes; being disposed before that cancels it.</summary>
+    private sealed class SlowConnection : IPeerConnection
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public HubConnectionState State { get; private set; } = HubConnectionState.Disconnected;
+        public event EventHandler? Closed { add { } remove { } }
+
+        public Task StartAsync(CancellationToken ct = default)
+        {
+            State = HubConnectionState.Connecting;
+            return _started.Task;
+        }
+
+        public void FinishHandshake()
+        {
+            State = HubConnectionState.Connected;
+            _started.TrySetResult();
+        }
+
+        public Task InvokeAsync(string method, object?[] args, CancellationToken ct = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync()
+        {
+            State = HubConnectionState.Disconnected;
+            _started.TrySetCanceled();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task Two_callers_at_the_same_time_share_the_connection_being_opened()
+    {
+        var pool = NewPool(Guid.NewGuid().ToString("N"));
+        var built = new List<SlowConnection>();
+        pool.ConnectFactory = _ =>
+        {
+            built.Add(new SlowConnection());
+            return built[^1];
+        };
+
+        var first = pool.GetAsync(Peer());
+        var second = pool.GetAsync(Peer());
+        built[0].FinishHandshake();
+
+        Assert.Same(await first, await second);
+        Assert.Single(built);
+        await pool.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task A_peer_that_does_not_answer_holds_up_nobody_else()
+    {
+        var pool = NewPool(Guid.NewGuid().ToString("N"));
+        pool.ConnectFactory = peer => peer.NodeId == "peer-1"
+            ? new UnresponsiveConnection()
+            : new FakeConnection(HubConnectionState.Disconnected);
+        using var stop = new CancellationTokenSource();
+        var silent = pool.GetAsync(Peer(), stop.Token);
+
+        var other = new PeerInfo
+        {
+            NodeId = "peer-2", UserName = "Other", HostName = "host", HubPort = 1, Addresses = ["127.0.0.1"],
+            LastSeenUtc = DateTimeOffset.UtcNow
+        };
+        await pool.GetAsync(other).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(silent.IsCompleted);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => silent);
+        await pool.DisposeAsync();
+    }
 }

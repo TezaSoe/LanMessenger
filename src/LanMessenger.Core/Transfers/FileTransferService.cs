@@ -324,7 +324,7 @@ public sealed class FileTransferService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            var reason = $"Offer could not be delivered: {ex.Message}";
+            var reason = DescribeUndelivered(ex);
             _log?.LogInformation("Offer {TransferId} to {PeerNodeId} ({Title}) FAILED to deliver: {Reason}",
                 transferId, peer.NodeId, offer.Title, reason);
             if (_outgoing.TryGetValue(transferId, out var failed))
@@ -484,11 +484,19 @@ public sealed class FileTransferService : IAsyncDisposable
         catch (Exception ex)
         {
             outgoing.Undelivered = true;
-            var reason = _localNetworkHint(ex) ?? $"Offer could not be delivered: {ex.Message}";
+            var reason = _localNetworkHint(ex) ?? DescribeUndelivered(ex);
             Report(retried, retried.Title, 0, TransferStates.Undelivered, reason, notify: false);
             return null;
         }
     }
+
+    /// <summary>
+    /// SignalR reports a connection that closes during a call as a cancelled task, and "A task was
+    /// canceled" tells the user nothing.
+    /// </summary>
+    private static string DescribeUndelivered(Exception ex) => ex is OperationCanceledException
+        ? "Offer could not be delivered: the connection to the peer was closed."
+        : $"Offer could not be delivered: {ex.Message}";
 
     private void OnPeerChanged(object? sender, PeerChange change)
     {

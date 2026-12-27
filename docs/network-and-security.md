@@ -30,6 +30,10 @@ status, an unknown status value, or a missing or wrong signature counts as Activ
 side, so a peer can never be shown as Busy or Idle without a valid report. Without a LAN key there
 is no signature and the reported status travels as sent.
 
+While the user writes in a conversation with one recipient, that peer gets a small "typing" notice over
+the same connection as the messages: only on or off, at most every 3 seconds, never the text. It is not
+stored, and **Settings → Show when I'm typing** turns it off.
+
 When broadcast is blocked (guest Wi-Fi, some corporate networks) add peers under **Settings → Manual
 peers**. Each entry is an address, optionally followed by that peer's discovery (UDP) port
 (`192.168.1.18:24700`); the port is not the hub port, and it can normally be left out — the entry is

@@ -1,3 +1,4 @@
+using LanMessenger.Core.Messaging;
 using LanMessenger.Core.Models;
 
 namespace LanMessenger.Core.Hubs;
@@ -12,6 +13,9 @@ public sealed class NodeEvents
     public event EventHandler<TransferStatus>? TransferStatusReceived;
     public event EventHandler<(Guid TransferId, string FromNodeId)>? TransferCancelled;
 
+    public event EventHandler<PeerTyping>? TypingReceived;
+
+    internal void RaiseTyping(PeerTyping typing) => TypingReceived?.Invoke(this, typing);
     internal void RaiseMessage(MessageEnvelope envelope) => MessageReceived?.Invoke(this, envelope);
     internal void RaiseState(MessageStateChanged change) => MessageStateChanged?.Invoke(this, change);
     internal void RaiseOffer(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);

@@ -103,6 +103,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ToLine));
         OnPropertyChanged(nameof(CanCompose));
         OnPropertyChanged(nameof(ComposeHint));
+        StopTypingToOthers();
         SendCommand.NotifyCanExecuteChanged();
     }
 
@@ -189,6 +190,7 @@ public partial class MainViewModel
         }
 
         // Never talked to: there is nothing to open, so it leaves the list.
+        ClearTyping(info.NodeId);
         _peerIndex.Remove(info.NodeId);
         peer.PropertyChanged -= OnPeerPropertyChanged;
         ListFor(peer).Remove(peer);
@@ -322,6 +324,7 @@ public partial class MainViewModel
         NewMessages.Rename(peer.NodeId, peer.Name);
         if (ReferenceEquals(peer, SelectedPeer))
             OnPropertyChanged(nameof(ConversationTitle));
+        NotifyTypingShown();
         NotifyRecipients();
     }
 

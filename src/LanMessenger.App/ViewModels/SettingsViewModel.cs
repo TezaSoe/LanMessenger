@@ -28,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
         _enableBroadcast = settings.EnableBroadcast;
         _showMessagePopups = settings.ShowMessagePopups;
         _minimizeToTray = settings.MinimizeToTray;
+        _showTyping = settings.ShowTyping;
         _presenceMode = settings.PresenceMode.ToString();
         _offerLifetime = OfferLifetimeLabel(settings.OfferLifetimeHours);
         _checkForUpdates = settings.CheckForUpdates;
@@ -51,6 +52,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _enableBroadcast;
     [ObservableProperty] private bool _showMessagePopups;
     [ObservableProperty] private bool _minimizeToTray;
+    [ObservableProperty] private bool _showTyping;
     [ObservableProperty] private string _presenceMode;
     public IReadOnlyList<string> PresenceModeOptions { get; } = ["Automatic", "Active", "Busy", "Idle"];
     [ObservableProperty] private string _offerLifetime;
@@ -181,6 +183,7 @@ public partial class SettingsViewModel : ObservableObject
         updated.EnableBroadcast = EnableBroadcast;
         updated.ShowMessagePopups = ShowMessagePopups;
         updated.MinimizeToTray = MinimizeToTray;
+        updated.ShowTyping = ShowTyping;
         updated.PresenceMode = PresenceMode switch
         {
             "Active" => Presence.PresenceMode.Active,

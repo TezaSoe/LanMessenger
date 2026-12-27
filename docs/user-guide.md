@@ -74,6 +74,17 @@ Active within a few seconds of new input (where the OS does not report idle time
 A manually picked status is never overridden by the idle timer. The choice in **Settings → Status**
 stores the same setting, clears a status picked in the header, and survives a restart.
 
+## Typing
+
+While a peer writes to you, the line under the conversation title shows "Alice is typing…", and "…"
+stands beside the name in the peer list. It goes away when the message arrives, when the peer
+empties the box or changes to another conversation, and otherwise after a few seconds without typing.
+
+Peers see the same about you, but only in a conversation with one recipient: with several nobody is
+told. Clicking into the box or selecting text does not count as typing, and the text itself is not
+sent before you press Send. To stop telling others, clear **Settings → Show when I'm typing**; you
+still see when they write. Both computers need version 1.2.0 or later.
+
 ## Nicknames
 
 Right-click a peer and choose **Set nickname…** to give it a name of your own; **Clear nickname**
@@ -178,6 +189,7 @@ sending the offer without it.
 | Status | Automatic (default, Idle after 5 minutes without input), Active, Idle or Busy. Writes the same setting as the header dot and clears a status picked there; saved across restarts. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
+| Show when I'm typing | On by default. In a conversation with one recipient, that peer sees that you are writing, but not the text. Off: nobody is told. |
 | Cancel unanswered file offers after | 1 hour, 24 hours (default), 7 days or no limit. Applies to new offers at once without a restart. The receiver counts the lifetime from when it receives the offer. |
 | Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens, including an entry turned off in Task Manager's Startup tab on Windows: show it as off and turn it on only when you tick the box here. On macOS the app must first be moved to the Applications folder. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |

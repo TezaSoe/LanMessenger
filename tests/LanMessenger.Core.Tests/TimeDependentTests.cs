@@ -53,10 +53,12 @@ public class TimeDependentTests
         Assert.True(await TestCluster.WaitUntilAsync(() =>
             a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
 
-        clock.Advance(a.Options.PeerTimeout + TimeSpan.FromSeconds(1));
-
+        // Moves on until it happens: a greeting still on its way counts as a new sign of life.
         Assert.True(await TestCluster.WaitUntilAsync(() =>
-            a.Peers.Find(b.Self.NodeId) is null && b.Peers.Find(a.Self.NodeId) is null));
+        {
+            clock.Advance(a.Options.PeerTimeout);
+            return a.Peers.Find(b.Self.NodeId) is null && b.Peers.Find(a.Self.NodeId) is null;
+        }));
     }
 
     [Fact]
