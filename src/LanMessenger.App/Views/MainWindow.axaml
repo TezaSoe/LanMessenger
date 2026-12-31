@@ -231,16 +231,19 @@
                 <CalendarDatePicker x:Name="RangeFromPicker" Height="32" FontSize="12" Width="140"
                                     PlaceholderText="From" VerticalAlignment="Center"
                                     SelectedDateChanged="RangeDate_Changed"
-                                    ToolTip.Tip="Filter history from this day"/>
+                                    ToolTip.Tip="Show messages from this day on; press Apply"/>
                 <CalendarDatePicker x:Name="RangeToPicker" Height="32" FontSize="12" Width="140"
                                     PlaceholderText="To" VerticalAlignment="Center"
                                     SelectedDateChanged="RangeDate_Changed"
-                                    ToolTip.Tip="Filter history up to and including this day"/>
-                <Button Content="Apply" Click="ApplyRange_Click" FontSize="12" Height="32" Padding="10,0"
-                        VerticalAlignment="Center" ToolTip.Tip="Show only the chosen days"/>
+                                    ToolTip.Tip="Show messages up to and including this day; press Apply"/>
+                <Button x:Name="ApplyRangeButton" Content="Apply" Click="ApplyRange_Click" FontSize="12" Height="32"
+                        Padding="10,0" VerticalAlignment="Center"
+                        ToolTip.Tip="Show only the chosen days; one day alone leaves the other side open"/>
                 <Button Content="Clear" Click="ClearRange_Click" FontSize="12" Height="32" Padding="10,0"
                         VerticalAlignment="Center" ToolTip.Tip="Show all history"/>
               </StackPanel>
+              <TextBlock x:Name="RangeErrorText" Text="{Binding RangeError}" IsVisible="{Binding HasRangeError}"
+                         FontSize="12" Foreground="{DynamicResource SystemErrorTextColor}" TextWrapping="Wrap"/>
             </StackPanel>
           </StackPanel>
         </Border>
@@ -345,7 +348,7 @@
           <TextBlock Text="Pick a peer on the left, or wait for someone to appear."
                      IsVisible="{Binding ShowPickPeer}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          <TextBlock Text="No messages yet. Say hello."
+          <TextBlock x:Name="EmptyConversationHint" Text="{Binding EmptyConversationText}"
                      IsVisible="{Binding ShowEmptyConversation}" Opacity="0.5"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <Button x:Name="NewMessagesButton" Content="New messages ↓" IsVisible="False"

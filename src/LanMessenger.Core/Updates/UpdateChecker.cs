@@ -65,6 +65,12 @@ public sealed class UpdateChecker
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            // Not cancelled by the caller: the time limit of the HTTP client is over.
+            return new UpdateCheckResult(UpdateStatus.Failed,
+                Error: "GitHub did not answer in time. Check the internet connection and try again.");
+        }
         catch (Exception ex)
         {
             return new UpdateCheckResult(UpdateStatus.Failed, Error: ex.Message);

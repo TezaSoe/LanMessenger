@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LanMessenger.App.ViewModels;
@@ -133,21 +134,264 @@ public class SearchPanelTests
         Pump();
         Assert.Equal("Search and date filter active", vm.FilterMark);
 
-        // Another conversation is loaded in full, within the dates: the search is over.
-        vm.SelectedPeer = Peer(vm, "node-b");
+        await vm.ClearSearchCommand.ExecuteAsync(null);
         Pump();
         Assert.Equal("Date filter active", vm.FilterMark);
+        Assert.Equal("", vm.SearchText);
 
         await vm.ClearRangeCommand.ExecuteAsync(null);
         Pump();
         Assert.False(vm.ShowFilterMark);
 
+        vm.SearchText = "hello";
         await vm.SearchCommand.ExecuteAsync(null);
         Pump();
         Assert.Equal("Search active", vm.FilterMark);
         vm.ClearSearchCommand.Execute(null);
         Pump();
         Assert.False(vm.ShowFilterMark);
+    }
+
+    private void AddMessage(string peer, string text, int daysAgo) => _chat.AddHistory(Message(peer, text, daysAgo));
+
+    private static ChatMessage Message(string peer, string text, int daysAgo) => new()
+    {
+        Id = Guid.NewGuid(), LocalNodeId = "self", PeerNodeId = peer, PeerName = peer, Text = text,
+        IsIncoming = true, TimestampUtc = DateTimeOffset.UtcNow.AddDays(-daysAgo)
+    };
+
+    /// <summary>Per peer: a text that matches the search or not, on a day inside the dates or not.</summary>
+    private MainViewModel CreateWithFourKinds()
+    {
+        foreach (var peer in new[] { "node-a", "node-b" })
+        {
+            AddMessage(peer, $"apple old {peer}", 5);
+            AddMessage(peer, $"pear old {peer}", 5);
+            AddMessage(peer, $"apple new {peer}", 0);
+            AddMessage(peer, $"pear new {peer}", 0);
+        }
+        return Create();
+    }
+
+    private static string[] Texts(MainViewModel vm)
+    {
+        Pump();
+        return vm.Messages.Select(m => m.Text).ToArray();
+    }
+
+    private static async Task SearchAsync(MainViewModel vm, string text)
+    {
+        vm.SearchText = text;
+        await vm.SearchCommand.ExecuteAsync(null);
+    }
+
+    private static async Task ChooseDayAsync(MainViewModel vm, int daysAgo)
+    {
+        vm.RangeFrom = vm.RangeTo = DateTimeOffset.Now.AddDays(-daysAgo);
+        await vm.ApplyRangeCommand.ExecuteAsync(null);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Search_and_dates_are_joined_with_and_in_either_order(bool searchFirst)
+    {
+        var vm = CreateWithFourKinds();
+        if (searchFirst)
+            await SearchAsync(vm, "apple");
+        await ChooseDayAsync(vm, 5);
+        if (!searchFirst)
+            await SearchAsync(vm, "apple");
+
+        Assert.Equal(["apple old node-a"], Texts(vm));
+        Assert.Equal("Search and date filter active", vm.FilterMark);
+
+        // Each Clear ends only its own filter.
+        await vm.ClearRangeCommand.ExecuteAsync(null);
+        Assert.Equal(["apple old node-a", "apple new node-a"], Texts(vm));
+        Assert.Equal("Search active", vm.FilterMark);
+
+        await ChooseDayAsync(vm, 5);
+        await vm.ClearSearchCommand.ExecuteAsync(null);
+        Assert.Equal(["apple old node-a", "pear old node-a"], Texts(vm));
+        Assert.Equal("Date filter active", vm.FilterMark);
+    }
+
+    private static void PressApply(MainWindow window)
+    {
+        window.FindControl<Button>("ApplyRangeButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+    }
+
+    [AvaloniaFact]
+    public async Task One_day_alone_leaves_the_other_side_open()
+    {
+        var vm = CreateWithFourKinds();
+        AddMessage("node-a", "apple oldest node-a", 9);
+
+        vm.RangeFrom = DateTimeOffset.Now.AddDays(-5);
+        await vm.ApplyRangeCommand.ExecuteAsync(null);
+        Assert.Equal(["apple old node-a", "pear old node-a", "apple new node-a", "pear new node-a"], Texts(vm));
+        Assert.Equal("Date filter active", vm.FilterMark);
+
+        vm.RangeFrom = null;
+        vm.RangeTo = DateTimeOffset.Now.AddDays(-5);
+        await vm.ApplyRangeCommand.ExecuteAsync(null);
+        await SearchAsync(vm, "apple");
+        Assert.Equal(["apple oldest node-a", "apple old node-a"], Texts(vm).Order(StringComparer.Ordinal).Reverse());
+
+        vm.RangeTo = null;
+        await vm.ApplyRangeCommand.ExecuteAsync(null);
+        Assert.Equal("Search active", vm.FilterMark);
+    }
+
+    [AvaloniaFact]
+    public void The_dates_wait_for_apply_and_a_from_after_to_is_an_error_that_changes_nothing()
+    {
+        var vm = CreateWithFourKinds();
+        var window = Show(vm);
+        var from = window.FindControl<CalendarDatePicker>("RangeFromPicker")!;
+        var to = window.FindControl<CalendarDatePicker>("RangeToPicker")!;
+        var error = window.FindControl<TextBlock>("RangeErrorText")!;
+
+        from.SelectedDate = DateTime.Today.AddDays(-1);
+        Pump();
+        Assert.Equal(4, Texts(vm).Length);
+        PressApply(window);
+        Assert.Equal(["apple new node-a", "pear new node-a"], Texts(vm));
+
+        to.SelectedDate = DateTime.Today.AddDays(-5);
+        PressApply(window);
+        Assert.True(error.IsEffectivelyVisible);
+        Assert.Equal("The From date is after the To date. Choose the dates again.", error.Text);
+        Assert.Equal(["apple new node-a", "pear new node-a"], Texts(vm));
+
+        from.SelectedDate = DateTime.Today.AddDays(-5);
+        Pump();
+        Assert.False(error.IsVisible, "the message is about the dates before");
+        PressApply(window);
+        Assert.Equal(["apple old node-a", "pear old node-a"], Texts(vm));
+
+        // The same day on both sides is one whole day, not an error.
+        Assert.False(vm.HasRangeError);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Both_filters_stay_on_for_another_peer_and_back()
+    {
+        var vm = CreateWithFourKinds();
+        await SearchAsync(vm, "apple");
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Assert.Equal(["apple old node-b", "apple new node-b"], Texts(vm));
+        Assert.Equal("Search active", vm.FilterMark);
+
+        await ChooseDayAsync(vm, 5);
+        vm.SelectedPeer = Peer(vm, "node-a");
+        Assert.Equal(["apple old node-a"], Texts(vm));
+        Assert.Equal("Search and date filter active", vm.FilterMark);
+    }
+
+    [AvaloniaFact]
+    public async Task A_search_in_all_conversations_goes_on_in_the_peer_that_is_opened()
+    {
+        var vm = CreateWithFourKinds();
+        vm.SearchAllConversations = true;
+        await SearchAsync(vm, "apple");
+        Assert.Equal(4, Texts(vm).Length);
+
+        vm.SelectedPeer = Peer(vm, "node-b");
+
+        Assert.Equal(["apple old node-b", "apple new node-b"], Texts(vm));
+        Assert.False(vm.SearchAllConversations);
+    }
+
+    [AvaloniaFact]
+    public async Task Text_that_is_only_typed_does_not_filter_and_an_empty_search_ends_it()
+    {
+        var vm = CreateWithFourKinds();
+        vm.SearchText = "apple";
+        Assert.Equal("", vm.FilterMark);
+        await SearchAsync(vm, "nothing like this");
+        Assert.Empty(Texts(vm));
+        Assert.Equal("No messages match the filter.", vm.EmptyConversationText);
+
+        await SearchAsync(vm, " ");
+
+        Assert.Equal(4, Texts(vm).Length);
+        Assert.Equal("", vm.FilterMark);
+    }
+
+    [AvaloniaFact]
+    public async Task Hits_inside_the_dates_are_found_behind_many_newer_ones()
+    {
+        for (var i = 0; i < 250; i++)
+            AddMessage("node-a", "apple", 0);
+        var vm = CreateWithFourKinds();
+        await SearchAsync(vm, "apple");
+        await ChooseDayAsync(vm, 5);
+
+        Assert.Equal(["apple old node-a"], Texts(vm));
+    }
+
+    [AvaloniaFact]
+    public async Task A_slow_search_does_not_replace_the_view_chosen_after_it()
+    {
+        var vm = CreateWithFourKinds();
+        var disk = new TaskCompletionSource();
+        _chat.SearchGate = disk.Task;
+        vm.SearchText = "apple";
+        var search = vm.SearchCommand.ExecuteAsync(null);
+        await vm.ClearSearchCommand.ExecuteAsync(null);
+        disk.SetResult();
+        await search;
+
+        Assert.Equal(4, Texts(vm).Length);
+    }
+
+    [AvaloniaFact]
+    public async Task Hidden_messages_get_no_read_receipt_until_the_filter_is_cleared()
+    {
+        var vm = CreateWithFourKinds();
+        vm.SetWindowActive(true);
+        await SearchAsync(vm, "apple");
+        _chat.Deliver(Message("node-b", "pear just now", 0));
+        Pump();
+        _chat.MarkedRead.Clear();
+
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Pump();
+        Assert.Empty(_chat.MarkedRead);
+        Assert.Equal(1, Peer(vm, "node-b").Unread);
+
+        await vm.ClearSearchCommand.ExecuteAsync(null);
+        Pump();
+        Assert.Contains("node-b", _chat.MarkedRead);
+        Assert.Equal(0, Peer(vm, "node-b").Unread);
+    }
+
+    [AvaloniaFact]
+    public async Task Open_in_the_popup_clears_the_filters_that_would_hide_the_message()
+    {
+        var vm = CreateWithFourKinds();
+        var window = Show(vm);
+        window.FindControl<CalendarDatePicker>("RangeFromPicker")!.SelectedDate = DateTime.Today.AddDays(-5);
+        window.FindControl<CalendarDatePicker>("RangeToPicker")!.SelectedDate = DateTime.Today.AddDays(-5);
+        Pump();
+        Assert.Equal("", vm.FilterMark);
+        PressApply(window);
+        Assert.Equal("Date filter active", vm.FilterMark);
+        await SearchAsync(vm, "apple");
+        _chat.Deliver(Message("node-b", "pear just now", 0));
+        Pump();
+
+        vm.OpenConversation("node-b");
+
+        Assert.Contains("pear just now", Texts(vm));
+        Assert.Equal("", vm.FilterMark);
+        Assert.Null(window.FindControl<CalendarDatePicker>("RangeFromPicker")!.SelectedDate);
+        Assert.Null(window.FindControl<CalendarDatePicker>("RangeToPicker")!.SelectedDate);
+        window.Close();
     }
 
     [AvaloniaFact]

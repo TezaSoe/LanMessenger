@@ -277,6 +277,7 @@ public partial class MainWindow : Window
     {
         _viewModel = viewModel;
         viewModel.Timeline.CollectionChanged += OnTimelineChanged;
+        viewModel.RangeCleared += OnRangeCleared;
     }
 
     /// <summary>
@@ -408,22 +409,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ApplyRange_Click(object? sender, RoutedEventArgs e) => await ApplyRangeAsync();
-
     private async void ClearRange_Click(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)
             return;
-        RangeFromPicker.SelectedDate = null;
-        RangeToPicker.SelectedDate = null;
         await _viewModel.ClearRangeCommand.ExecuteAsync(null);
         ScrollToEnd();
     }
 
-    /// <summary>A chosen day rebuilds the timeline at once; the Apply button re-runs the same thing.</summary>
-    private async void RangeDate_Changed(object? sender, SelectionChangedEventArgs e) => await ApplyRangeAsync();
+    private void OnRangeCleared(object? sender, EventArgs e)
+    {
+        RangeFromPicker.SelectedDate = null;
+        RangeToPicker.SelectedDate = null;
+    }
 
-    private async Task ApplyRangeAsync()
+    /// <summary>A chosen day filters only with Apply; a message about the old dates is out of date now.</summary>
+    private void RangeDate_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        // The picker reports a day a little later, possibly after Apply has already judged it.
+        if (_viewModel is not null &&
+            (_viewModel.RangeFrom?.Date != RangeFromPicker.SelectedDate?.Date ||
+             _viewModel.RangeTo?.Date != RangeToPicker.SelectedDate?.Date))
+            _viewModel.RangeError = "";
+    }
+
+    private async void ApplyRange_Click(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)
             return;

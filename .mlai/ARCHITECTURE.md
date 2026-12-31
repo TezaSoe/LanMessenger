@@ -107,8 +107,12 @@
 
 ## Search panel and About window
 - `MainViewModel.SearchPanel.cs` holds the folded state (`AppSettings.ShowSearchPanel`, one for all peers)
-  and the mark on the folded arrow. `ShowsSearchResults` says what the timeline holds: every full load of
-  a conversation clears it, whatever text is still in the search box.
+  and the mark on the folded arrow.
+- The search (`_activeSearch`) and the dates (`_activeRange`) are independent filters, joined with AND, for
+  all peers. Whatever changes one of them or the peer calls `ReloadTimelineAsync`, the only way to fill the
+  timeline; `_timelineLoad` drops the result of an outdated load.
+- The date pickers are not bound: `MainWindow` copies them on Apply, and `RangeCleared` empties them.
+- `FilterHidesNewMessages`: no read receipts are sent, and `OpenConversation` (popup) clears the filters.
 - Folding changes the height of the message list. `MainWindow.OnScrollChanged` pins the newest message
   when the viewport height changes and the reader was at the end.
 - `AboutWindow` uses `SizeToContent="Height"`. `LimitHeightTo` is needed because Avalonia limits such a

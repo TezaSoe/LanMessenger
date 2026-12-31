@@ -79,6 +79,23 @@ internal sealed class StubChatService : IChatService
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<ChatMessage>>(_history.Where(m => m.PeerNodeId == peerNodeId).ToList());
 
+    public Task<IReadOnlyList<ChatMessage>> GetConversationRangeAsync(string peerNodeId, DateTimeOffset from,
+        DateTimeOffset to, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ChatMessage>>(_history
+            .Where(m => m.PeerNodeId == peerNodeId && m.TimestampUtc >= from && m.TimestampUtc <= to).ToList());
+
+    /// <summary>When set, each search waits for it: a slow disk.</summary>
+    public Task? SearchGate { get; set; }
+
+    public async Task<IReadOnlyList<ChatMessage>> SearchMessagesAsync(string query, string? peerNodeId = null,
+        int limit = 200, CancellationToken ct = default)
+    {
+        if (SearchGate is { } gate)
+            await gate;
+        return _history.Where(m => (peerNodeId is null || m.PeerNodeId == peerNodeId) && m.Text.Contains(query))
+            .OrderByDescending(m => m.TimestampUtc).Take(limit).Reverse().ToList();
+    }
+
     public Task<IReadOnlyList<TransferRecord>> GetTransfersAsync(string peerNodeId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<TransferRecord>>([]);
 
