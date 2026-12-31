@@ -32,6 +32,12 @@ message offers **Retry**.
 New messages appear as items in the timeline; the view follows them when you are at the bottom and
 otherwise shows a **New messages ↓** indicator. Opening a conversation starts at the newest item.
 
+The search row and the From/To row under the conversation title can be folded away with the arrow at the
+right of the title: **▾** is open, **▸** is folded. The choice is the same for every peer and is kept
+after a restart. Folding does not end a search or a date range; the arrow then says "Search active",
+"Date filter active" or both, so that missing messages are no surprise. Click it and press **Clear** to
+see everything again.
+
 The **🙂** button beside **Send** opens an emoji picker grouped into Smileys, Gestures, Hearts,
 Animals, Food, Activities, Objects and Symbols, with a **Recent** row of the last 16 used emoji.
 Clicking an emoji inserts it at the caret or replaces the selection, keeps the rest of the draft, and

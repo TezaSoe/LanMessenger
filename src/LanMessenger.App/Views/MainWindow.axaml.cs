@@ -333,6 +333,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        // The panel under the title was opened, or the window got lower: the newest message stays in view.
+        if (e.ViewportDelta.Y != 0 && _followingBottom)
+        {
+            PinToBottom();
+            return;
+        }
+
         if (e.OffsetDelta.Y < 0 && _scroll.Offset.Y <= 2)
             _ = LoadOlderAsync();
 
@@ -552,8 +559,14 @@ public partial class MainWindow : Window
 
     internal void ShowAbout()
     {
-        if (!ActivateOpenDialog())
-            _ = WithDialogAsync(async () => await new AboutWindow(_viewModel?.Settings).ShowDialog(this));
+        if (ActivateOpenDialog())
+            return;
+        _ = WithDialogAsync(async () =>
+        {
+            var window = new AboutWindow(_viewModel?.Settings);
+            window.LimitHeightTo(Screens.ScreenFromWindow(this));
+            await window.ShowDialog(this);
+        });
     }
 
     /// <summary>Asks the user how to resolve a name that already exists on disk.</summary>

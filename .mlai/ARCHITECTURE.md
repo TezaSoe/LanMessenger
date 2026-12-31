@@ -104,3 +104,12 @@
   version changes. After any other failure no connection is opened for a notice for 30 seconds.
 - `MainViewModel.Typing.cs` decides when to send (text really changed, exactly one recipient, at most
   every 3 seconds) and hides a peer's line after 5 seconds without a new notice.
+
+## Search panel and About window
+- `MainViewModel.SearchPanel.cs` holds the folded state (`AppSettings.ShowSearchPanel`, one for all peers)
+  and the mark on the folded arrow. `ShowsSearchResults` says what the timeline holds: every full load of
+  a conversation clears it, whatever text is still in the search box.
+- Folding changes the height of the message list. `MainWindow.OnScrollChanged` pins the newest message
+  when the viewport height changes and the reader was at the end.
+- `AboutWindow` uses `SizeToContent="Height"`. `LimitHeightTo` is needed because Avalonia limits such a
+  window by the whole screen (on macOS and Linux), not by the area without the menu bar or panels.

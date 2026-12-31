@@ -4,10 +4,11 @@
         xmlns:vm="using:LanMessenger.App.ViewModels"
         x:DataType="vm:AboutViewModel"
         Title="About LAN Messenger"
-        Width="520" Height="470"
+        Width="520" SizeToContent="Height"
         CanResize="False"
         WindowStartupLocation="CenterOwner">
-  <ScrollViewer>
+  <!-- As high as its text. The scroll bar is only for a screen that is too low; see LimitHeightTo. -->
+  <ScrollViewer x:Name="AboutScroll">
     <StackPanel Margin="22" Spacing="10">
       <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="Bold"/>
       <TextBlock x:Name="VersionText" Text="{Binding Version}" FontSize="14"/>
@@ -38,7 +39,7 @@
       <Border Height="1" Margin="0,6"
               Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"/>
 
-      <Button Content="{Binding RepositoryUrl}" Command="{Binding OpenRepositoryCommand}"
+      <Button x:Name="RepositoryLink" Content="{Binding RepositoryUrl}" Command="{Binding OpenRepositoryCommand}"
               HorizontalAlignment="Left" Background="Transparent" Padding="0" FontSize="12"/>
     </StackPanel>
   </ScrollViewer>

@@ -166,15 +166,30 @@
       <Grid Grid.Column="2" RowDefinitions="Auto,*,Auto,Auto">
         <Border Grid.Row="0" Padding="16,12" Background="{DynamicResource SystemControlBackgroundListLowBrush}">
           <StackPanel Spacing="2">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <TextBlock Text="{Binding ConversationTitle}" FontSize="16" FontWeight="SemiBold"
-                         TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center"/>
-              <Ellipse x:Name="ConversationStatusDot" Width="10" Height="10"
-                       Fill="{Binding ConversationStatusBrush}" IsVisible="{Binding ShowConversationStatus}"
-                       VerticalAlignment="Center"
-                       ToolTip.Tip="{Binding ConversationStatusName}"
-                       AutomationProperties.Name="{Binding ConversationStatusName}"/>
-            </StackPanel>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <!-- A long title gives way, never the dot or the arrow. -->
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                <TextBlock x:Name="ConversationTitleText" Text="{Binding ConversationTitle}"
+                           FontSize="16" FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center"/>
+                <Ellipse x:Name="ConversationStatusDot" Grid.Column="1" Width="10" Height="10"
+                         Fill="{Binding ConversationStatusBrush}" IsVisible="{Binding ShowConversationStatus}"
+                         VerticalAlignment="Center"
+                         ToolTip.Tip="{Binding ConversationStatusName}"
+                         AutomationProperties.Name="{Binding ConversationStatusName}"/>
+              </Grid>
+              <Button x:Name="SearchPanelButton" Grid.Column="1" Classes="compact" Padding="8,3"
+                      Background="Transparent" BorderThickness="0" VerticalAlignment="Center"
+                      Command="{Binding ToggleSearchPanelCommand}"
+                      ToolTip.Tip="{Binding SearchPanelTip}"
+                      AutomationProperties.Name="{Binding SearchPanelTip}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock x:Name="FilterMark" Text="{Binding FilterMark}" IsVisible="{Binding ShowFilterMark}"
+                             FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding SearchPanelGlyph}" FontSize="14" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+            </Grid>
             <!-- One line for both, so nothing moves when a peer starts or stops writing. -->
             <Panel>
               <TextBlock x:Name="DropHint" IsVisible="{Binding !ShowTyping}"
@@ -183,47 +198,49 @@
               <TextBlock x:Name="TypingLine" IsVisible="{Binding ShowTyping}" Text="{Binding TypingText}"
                          FontSize="11" FontStyle="Italic" TextTrimming="CharacterEllipsis"/>
             </Panel>
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4" Margin="0,6,0,0">
-              <TextBox x:Name="SearchBox" Grid.Column="0" Text="{Binding SearchText}" Watermark="Search messages…"
-                       Height="32" FontSize="12" Padding="8,0" VerticalContentAlignment="Center"/>
-              <CheckBox Grid.Column="1" Content="All" IsChecked="{Binding SearchAllConversations}"
-                        FontSize="12" Height="32" MinHeight="32" VerticalAlignment="Center"
-                        ToolTip.Tip="Search every conversation, not just this one"/>
-              <Button Grid.Column="2" Content="Search" Command="{Binding SearchCommand}"
-                      FontSize="12" Height="32" Padding="10,0" VerticalAlignment="Center"/>
-              <Button Grid.Column="3" Content="Clear" Command="{Binding ClearSearchCommand}"
-                      FontSize="12" Height="32" Padding="10,0" VerticalAlignment="Center"/>
-              <Button Grid.Column="4" Content="Export…" FontSize="12" Height="32"
-                      Padding="10,0" VerticalAlignment="Center"
-                      ToolTip.Tip="Export conversation: save a date range as .txt or .csv">
-                <Button.Flyout>
-                  <Flyout>
-                    <StackPanel Width="220" Spacing="6">
-                      <TextBlock Text="Export range" FontWeight="SemiBold"/>
-                      <DatePicker x:Name="ExportFrom"/>
-                      <DatePicker x:Name="ExportTo"/>
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Content="Save .txt" Click="ExportTxt_Click"/>
-                        <Button Content="Save .csv" Click="ExportCsv_Click"/>
+            <StackPanel x:Name="SearchPanel" Spacing="2" IsVisible="{Binding IsSearchPanelOpen}">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4" Margin="0,6,0,0">
+                <TextBox x:Name="SearchBox" Grid.Column="0" Text="{Binding SearchText}" PlaceholderText="Search messages…"
+                         Height="32" FontSize="12" Padding="8,0" VerticalContentAlignment="Center"/>
+                <CheckBox Grid.Column="1" Content="All" IsChecked="{Binding SearchAllConversations}"
+                          FontSize="12" Height="32" MinHeight="32" VerticalAlignment="Center"
+                          ToolTip.Tip="Search every conversation, not just this one"/>
+                <Button Grid.Column="2" Content="Search" Command="{Binding SearchCommand}"
+                        FontSize="12" Height="32" Padding="10,0" VerticalAlignment="Center"/>
+                <Button Grid.Column="3" Content="Clear" Command="{Binding ClearSearchCommand}"
+                        FontSize="12" Height="32" Padding="10,0" VerticalAlignment="Center"/>
+                <Button Grid.Column="4" Content="Export…" FontSize="12" Height="32"
+                        Padding="10,0" VerticalAlignment="Center"
+                        ToolTip.Tip="Export conversation: save a date range as .txt or .csv">
+                  <Button.Flyout>
+                    <Flyout>
+                      <StackPanel Width="220" Spacing="6">
+                        <TextBlock Text="Export range" FontWeight="SemiBold"/>
+                        <DatePicker x:Name="ExportFrom"/>
+                        <DatePicker x:Name="ExportTo"/>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Button Content="Save .txt" Click="ExportTxt_Click"/>
+                          <Button Content="Save .csv" Click="ExportCsv_Click"/>
+                        </StackPanel>
                       </StackPanel>
-                    </StackPanel>
-                  </Flyout>
-                </Button.Flyout>
-              </Button>
-            </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-              <CalendarDatePicker x:Name="RangeFromPicker" Height="32" FontSize="12" Width="140"
-                                  Watermark="From" VerticalAlignment="Center"
-                                  SelectedDateChanged="RangeDate_Changed"
-                                  ToolTip.Tip="Filter history from this day"/>
-              <CalendarDatePicker x:Name="RangeToPicker" Height="32" FontSize="12" Width="140"
-                                  Watermark="To" VerticalAlignment="Center"
-                                  SelectedDateChanged="RangeDate_Changed"
-                                  ToolTip.Tip="Filter history up to and including this day"/>
-              <Button Content="Apply" Click="ApplyRange_Click" FontSize="12" Height="32" Padding="10,0"
-                      VerticalAlignment="Center" ToolTip.Tip="Show only the chosen days"/>
-              <Button Content="Clear" Click="ClearRange_Click" FontSize="12" Height="32" Padding="10,0"
-                      VerticalAlignment="Center" ToolTip.Tip="Show all history"/>
+                    </Flyout>
+                  </Button.Flyout>
+                </Button>
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+                <CalendarDatePicker x:Name="RangeFromPicker" Height="32" FontSize="12" Width="140"
+                                    PlaceholderText="From" VerticalAlignment="Center"
+                                    SelectedDateChanged="RangeDate_Changed"
+                                    ToolTip.Tip="Filter history from this day"/>
+                <CalendarDatePicker x:Name="RangeToPicker" Height="32" FontSize="12" Width="140"
+                                    PlaceholderText="To" VerticalAlignment="Center"
+                                    SelectedDateChanged="RangeDate_Changed"
+                                    ToolTip.Tip="Filter history up to and including this day"/>
+                <Button Content="Apply" Click="ApplyRange_Click" FontSize="12" Height="32" Padding="10,0"
+                        VerticalAlignment="Center" ToolTip.Tip="Show only the chosen days"/>
+                <Button Content="Clear" Click="ClearRange_Click" FontSize="12" Height="32" Padding="10,0"
+                        VerticalAlignment="Center" ToolTip.Tip="Show all history"/>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
         </Border>

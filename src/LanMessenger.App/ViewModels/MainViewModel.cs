@@ -49,6 +49,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _hiddenHeader = new HiddenHeaderViewModel(RefreshPeerRows);
         _pastedFolder = PastedImageStore.ForDataFolder(dataFolder ?? AppInfo.DataFolder);
         Settings = settings;
+        _isSearchPanelOpen = settings.ShowSearchPanel;
 
         if (_nicknames is not null)
             _nicknames.Changed += OnNicknameChanged;
@@ -741,6 +742,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _messageIndex.Clear();
         Timeline.Clear();
         _oldestLoadedUnixMs = null;
+        ShowsSearchResults = false;
     }
 
     /// <summary>Items loaded per page; older pages come in on scroll-up.</summary>
@@ -787,7 +789,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _activeRange = (start.ToUniversalTime(), endExclusive.ToUniversalTime());
         }
 
-        OnPropertyChanged(nameof(HasActiveRange));
+        NotifyActiveRange();
         await LoadConversationAsync(peer);
     }
 
@@ -796,12 +798,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         RangeFrom = null;
         RangeTo = null;
+        _activeRange = null;
+        NotifyActiveRange();
         if (SelectedPeer is { } peer)
-        {
-            _activeRange = null;
-            OnPropertyChanged(nameof(HasActiveRange));
             await LoadConversationAsync(peer);
-        }
     }
 
     [ObservableProperty]
@@ -831,6 +831,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Messages.Clear();
             _messageIndex.Clear();
             Timeline.Clear();
+            ShowsSearchResults = false;
             // A filtered view is complete in one load: no paging past its first day.
             _oldestLoadedUnixMs = range is null && page.Count > 0 ? page[0].TimestampUtc.ToUnixTimeMilliseconds() : null;
             foreach (var message in page)
@@ -914,6 +915,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _messageIndex.Clear();
             Timeline.Clear();
             _oldestLoadedUnixMs = null;
+            ShowsSearchResults = true;
             foreach (var hit in hits)
                 AddOrUpdateMessage(hit);
             StatusText = hits.Count == 0 ? "No matches." : $"{hits.Count} match(es).";
