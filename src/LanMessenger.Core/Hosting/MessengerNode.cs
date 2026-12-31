@@ -21,15 +21,17 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
 {
     private readonly WebApplication _app;
     private readonly ITransferStore? _transferStore;
+    private readonly TypingNotifier _typing;
     private bool _stopped;
 
     private MessengerNode(WebApplication app, MessengerOptions options, PeerInfo self,
         PeerRegistry peers, NodeEvents events, HubConnectionPool connections,
         LanKeyAuthenticator authenticator, ISettingsStore settingsStore, AppSettings settings,
         MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery,
-        ITransferStore? transferStore = null)
+        TypingNotifier typing, ITransferStore? transferStore = null)
     {
         _app = app;
+        _typing = typing;
         Options = options;
         Self = self;
         Peers = peers;
@@ -46,6 +48,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         peers.Changed += (_, change) => PeerChanged?.Invoke(this, change);
         messaging.MessageReceived += (_, message) => MessageReceived?.Invoke(this, message);
         messaging.MessageStateChanged += (_, change) => MessageStateChanged?.Invoke(this, change);
+        events.TypingReceived += (_, typed) => PeerTypingChanged?.Invoke(this, typed);
         transfers.OfferReceived += (_, offer) => FileOfferReceived?.Invoke(this, offer);
         transfers.ProgressChanged += (_, progress) => TransferProgressChanged?.Invoke(this, progress);
 
@@ -78,6 +81,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public event EventHandler<MessageStateChanged>? MessageStateChanged;
     public event EventHandler<FileOfferDto>? FileOfferReceived;
     public event EventHandler<TransferProgress>? TransferProgressChanged;
+    public event EventHandler<PeerTyping>? PeerTypingChanged;
 
     public static async Task<MessengerNode> CreateAsync(
         MessengerOptions options,
@@ -149,6 +153,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         builder.Services.AddSingleton<ITransferStore, EfTransferStore>();
         builder.Services.AddSingleton<HubConnectionPool>();
         builder.Services.AddSingleton<MessageService>();
+        builder.Services.AddSingleton<TypingNotifier>();
         builder.Services.AddSingleton<FileTransferService>();
         builder.Services.AddSingleton<UdpDiscoveryService>();
 
@@ -191,6 +196,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         var discovery = app.Services.GetRequiredService<UdpDiscoveryService>();
         var node = new MessengerNode(app, options, self, peers, events, pool, authenticator,
             store, stored, messaging, transfers, discovery,
+            app.Services.GetRequiredService<TypingNotifier>(),
             app.Services.GetService<ITransferStore>());
 
         messaging.Start();
@@ -261,6 +267,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         return await _transferStore.GetForPeerRangeAsync(peerNodeId, fromUtc.ToUnixTimeMilliseconds(),
             toUtcExclusive.ToUnixTimeMilliseconds(), ct).ConfigureAwait(false);
     }
+
+    public Task NotifyTypingAsync(string peerNodeId, bool typing) => _typing.NotifyAsync(peerNodeId, typing);
 
     public Task RetryPendingAsync(CancellationToken ct = default) => Messaging.RetryPendingAsync(ct);
 

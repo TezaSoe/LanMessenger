@@ -84,6 +84,19 @@ internal sealed class StubChatService : IChatService
 
     public bool IsTransferHeld(Guid transferId) => false;
 
+    public event EventHandler<LanMessenger.Core.Messaging.PeerTyping>? PeerTypingChanged;
+
+    /// <summary>"node-a:on" / "node-a:off" in the order the notices went out.</summary>
+    public List<string> TypingSent { get; } = [];
+
+    public void RaiseTyping(string nodeId, bool typing) => PeerTypingChanged?.Invoke(this, new(nodeId, typing));
+
+    public Task NotifyTypingAsync(string peerNodeId, bool typing)
+    {
+        TypingSent.Add($"{peerNodeId}:{(typing ? "on" : "off")}");
+        return Task.CompletedTask;
+    }
+
     public Task RetryPendingAsync(CancellationToken ct = default) => Task.CompletedTask;
     public Task<bool> RetryMessageAsync(Guid messageId, CancellationToken ct = default) => Task.FromResult(false);
     public Task RefreshPeersAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -108,6 +121,12 @@ internal sealed class StubChatService : IChatService
     public Task CancelOutgoingTransferAsync(Guid transferId, CancellationToken ct = default) =>
         Task.CompletedTask;
 
-    public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default) => Task.CompletedTask;
+    public Action<AppSettings>? Saved { get; set; }
+
+    public Task SaveSettingsAsync(AppSettings settings, CancellationToken ct = default)
+    {
+        Saved?.Invoke(settings);
+        return Task.CompletedTask;
+    }
     public Task SetPresenceModeAsync(LanMessenger.Core.Presence.PresenceMode mode, CancellationToken ct = default) => Task.CompletedTask;
 }

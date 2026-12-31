@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
+using LanMessenger.Core.Messaging;
 using LanMessenger.Core.Models;
 using LanMessenger.Core.Peers;
 using LanMessenger.Core.Security;
@@ -99,6 +100,13 @@ public sealed class MessengerHub : Hub
             PeerNodeId = ConnectedNodeId,
             State = MessageState.Read
         });
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The connected peer is writing to us, or stopped. Since 1.2.0; see TypingNotifier.HubMethod.</summary>
+    public Task SetTyping(bool typing)
+    {
+        _events.RaiseTyping(new PeerTyping(ConnectedNodeId, typing));
         return Task.CompletedTask;
     }
 

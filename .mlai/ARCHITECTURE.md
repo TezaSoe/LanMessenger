@@ -93,3 +93,14 @@
   `Read().Enabled` is false when the marker disables the entry, so Settings shows the real state;
   `SetEnabled(true)` clears the marker. `StartupEntrySync` updates a stale path but never re-enables a
   disabled entry.
+
+## Connections and typing notices
+- `HubConnectionPool.GetAsync` opens connections behind one gate per peer. Only the caller that holds the
+  gate may replace a connection that is not connected: outside it, that can be the one another caller is
+  opening right now, and disposing it makes that caller report a delivered offer as undelivered.
+- `TypingNotifier` calls the hub method `SetTyping(bool)`. The sender is the connected node id, never an
+  argument. One notice per peer is on its way and a newer state replaces the waiting one. A
+  `HubException` means that the peer's version has no such method: it is not asked again until its
+  version changes. After any other failure no connection is opened for a notice for 30 seconds.
+- `MainViewModel.Typing.cs` decides when to send (text really changed, exactly one recipient, at most
+  every 3 seconds) and hides a peer's line after 5 seconds without a new notice.

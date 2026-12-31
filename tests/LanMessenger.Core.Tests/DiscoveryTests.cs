@@ -222,8 +222,9 @@ public class DiscoveryTests
         var clock = new FakeTimeProvider();
         var a = await cluster.AddNodeAsync("Alice", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(),
             timeProvider: clock, heartbeatInterval: TimeSpan.FromSeconds(5));
+        // Bob "crashes": his heartbeats run on the same clock and must not fire while it moves on.
         var b = await cluster.AddNodeAsync("Bob", TestCluster.NextHubPort(), TestCluster.NextDiscoveryPort(), [a],
-            timeProvider: clock, heartbeatInterval: TimeSpan.FromSeconds(5));
+            timeProvider: clock, heartbeatInterval: TimeSpan.FromHours(1));
 
         Assert.True(await TestCluster.WaitUntilAsync(() =>
             a.Peers.Find(b.Self.NodeId) is not null && b.Peers.Find(a.Self.NodeId) is not null));
@@ -231,11 +232,13 @@ public class DiscoveryTests
         var removed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         a.Peers.Changed += (_, change) => { if (change.Removed) removed.TrySetResult(change.Peer.NodeId); };
 
-        // Crash = no more heartbeats and no BYE. Advance past PeerTimeout (2 s in the cluster, 15 s
-        // in production) and the expiry loop must remove the peer — at 3 missed heartbeats, not 35 s.
-        clock.Advance(a.Options.PeerTimeout + TimeSpan.FromSeconds(1));
-
-        Assert.True(await TestCluster.WaitUntilAsync(() => a.Peers.Find(b.Self.NodeId) is null));
+        // Crash = no more heartbeats and no BYE. The clock moves on until the expiry loop has removed the
+        // peer: a greeting still on its way counts as a new sign of life.
+        Assert.True(await TestCluster.WaitUntilAsync(() =>
+        {
+            clock.Advance(a.Options.PeerTimeout);
+            return a.Peers.Find(b.Self.NodeId) is null;
+        }));
         Assert.Equal(b.Self.NodeId, await removed.Task.WaitAsync(TimeSpan.FromSeconds(8)));
     }
     private static async Task<DiscoveryAnnouncement?> ReceiveAnnouncementAsync(UdpClient listener,

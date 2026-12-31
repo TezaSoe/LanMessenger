@@ -58,6 +58,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _chat.MessageStateChanged += OnMessageStateChanged;
         _chat.FileOfferReceived += OnFileOfferReceived;
         _chat.TransferProgressChanged += OnTransferProgressChanged;
+        _chat.PeerTypingChanged += OnPeerTyping;
         _chat.SelfStatusChanged += (_, _) => OnUi(RefreshSelfStatus);
         NewMessages.OpenRequested += (_, nodeId) => OpenConversation(nodeId);
 
@@ -510,8 +511,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(PeerViewModel.IsOnline))
         {
             NotifyRecipients();
+            if (sender is PeerViewModel { IsOnline: false } left)
+                ClearTyping(left.NodeId);
             if (ReferenceEquals(sender, SelectedPeer))
                 OnPropertyChanged(nameof(ShowConversationStatus));
+        }
+        else if (e.PropertyName == nameof(PeerViewModel.IsTyping))
+        {
+            if (ReferenceEquals(sender, SelectedPeer))
+                NotifyTypingShown();
         }
         else if (e.PropertyName is nameof(PeerViewModel.Status) or nameof(PeerViewModel.StatusName)
                      or nameof(PeerViewModel.StatusBrush))
@@ -529,6 +537,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void OnMessageReceived(object? sender, ChatMessage message) => OnUi(() =>
     {
         MarkHistory(message.PeerNodeId, message.PeerName);
+        ClearTyping(message.PeerNodeId);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == message.PeerNodeId;
         if (isCurrent)
         {
@@ -713,6 +722,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowEmptyConversation));
         OnPropertyChanged(nameof(ShowPickPeer));
+        NotifyTypingShown();
         NotifyRecipients();
         if (!_syncingRows)
             RaiseSelectedRow();
@@ -1096,6 +1106,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _flushScheduled = false;
         _deferredProgress.Clear();
+        DisposeTyping();
+        _chat.PeerTypingChanged -= OnPeerTyping;
         if (_nicknames is not null)
             _nicknames.Changed -= OnNicknameChanged;
     }

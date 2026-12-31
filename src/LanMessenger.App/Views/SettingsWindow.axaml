@@ -67,6 +67,8 @@
           <ComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="180" HorizontalAlignment="Left"/>
         </StackPanel>
         <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
+        <CheckBox x:Name="ShowTypingCheckBox" Content="Show when I'm typing" IsChecked="{Binding ShowTyping}"
+                  ToolTip.Tip="In a conversation with one peer, that peer sees that you are writing, but not the text."/>
         <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
         <StackPanel Spacing="4">
           <TextBlock Text="My status"/>

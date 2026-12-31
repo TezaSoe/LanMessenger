@@ -12,7 +12,8 @@ public sealed class HubConnectionPool : IAsyncDisposable
     /// <summary>A peer's hub connection closed cleanly; receivers use it to re-check the peer.</summary>
     public event Func<string, Task>? PeerConnectionClosed;
     private readonly ConcurrentDictionary<string, IPeerConnection> _connections = new(StringComparer.Ordinal);
-    private readonly SemaphoreSlim _connectGate = new(1, 1);
+    /// <summary>One gate per peer: a peer that does not answer must not hold up messages to the others.</summary>
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _connectGates = new(StringComparer.Ordinal);
     private readonly NodeIdentity _identity;
     private readonly LanKeyAuthenticator _auth;
     private readonly MessengerOptions _options;
@@ -41,24 +42,26 @@ public sealed class HubConnectionPool : IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_connections.TryGetValue(peer.NodeId, out var existing))
-        {
-            // Only a live connection can carry a message. A connecting or reconnecting one
-            // throws InvalidOperationException on InvokeAsync, so it has to be replaced.
-            if (existing.State == HubConnectionState.Connected)
-                return existing;
-            _connections.TryRemove(peer.NodeId, out _);
-            await existing.DisposeAsync().ConfigureAwait(false);
-        }
+        if (_connections.TryGetValue(peer.NodeId, out var existing) && existing.State == HubConnectionState.Connected)
+            return existing;
 
-        await _connectGate.WaitAsync(ct).ConfigureAwait(false);
+        var gate = _connectGates.GetOrAdd(peer.NodeId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             for (var attempt = 1; ; attempt++)
             {
-                if (_connections.TryGetValue(peer.NodeId, out existing) &&
-                    existing.State is HubConnectionState.Connected)
-                    return existing;
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                // Only a live connection can carry a message. A reconnecting one throws
+                // InvalidOperationException on InvokeAsync, so it has to be replaced. Only behind the
+                // gate: outside it, this could be the connection another caller is opening right now.
+                if (_connections.TryGetValue(peer.NodeId, out existing))
+                {
+                    if (existing.State == HubConnectionState.Connected)
+                        return existing;
+                    _connections.TryRemove(peer.NodeId, out _);
+                    await existing.DisposeAsync().ConfigureAwait(false);
+                }
 
                 var connection = Build(peer);
                 _connections[peer.NodeId] = connection;
@@ -101,7 +104,7 @@ public sealed class HubConnectionPool : IAsyncDisposable
         }
         finally
         {
-            _connectGate.Release();
+            gate.Release();
         }
     }
 
@@ -140,6 +143,10 @@ public sealed class HubConnectionPool : IAsyncDisposable
     private static string ChooseAddress(PeerInfo peer) =>
         NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
 
+    /// <summary>Whether a live connection exists, without opening one.</summary>
+    public bool IsConnected(string nodeId) =>
+        _connections.TryGetValue(nodeId, out var connection) && connection.State == HubConnectionState.Connected;
+
     public async Task DropAsync(string nodeId)
     {
         if (_connections.TryRemove(nodeId, out var connection))
@@ -158,7 +165,6 @@ public sealed class HubConnectionPool : IAsyncDisposable
             catch { /* shutdown */ }
         }
         _connections.Clear();
-        _connectGate.Dispose();
     }
 }
 

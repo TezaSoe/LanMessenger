@@ -127,7 +127,7 @@
                             ToolTip.Tip="Include this peer when sending"/>
                   <StackPanel Grid.Column="1" Spacing="1" Margin="6,0,4,0" VerticalAlignment="Center">
                     <!-- The name gives way, never the dot: also beside an unread badge. -->
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" HorizontalAlignment="Left">
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
                                  TextTrimming="CharacterEllipsis" MaxWidth="170"
                                  AutomationProperties.HelpText="{Binding StatusName}"
@@ -137,6 +137,9 @@
                                IsVisible="{Binding IsOnline}"
                                ToolTip.Tip="{Binding StatusName}"
                                AutomationProperties.Name="{Binding StatusName}"/>
+                      <TextBlock Grid.Column="2" Classes="peerTyping" Text="…" FontWeight="Bold"
+                                 IsVisible="{Binding IsTyping}" VerticalAlignment="Center"
+                                 ToolTip.Tip="Typing" AutomationProperties.Name="Typing"/>
                     </Grid>
                     <TextBlock Text="{Binding Detail}" FontSize="11" Opacity="0.6"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Detail}"/>
@@ -172,8 +175,14 @@
                        ToolTip.Tip="{Binding ConversationStatusName}"
                        AutomationProperties.Name="{Binding ConversationStatusName}"/>
             </StackPanel>
-            <TextBlock Text="Drop files anywhere in the window to offer them to the selected peers."
-                       FontSize="11" Opacity="0.6"/>
+            <!-- One line for both, so nothing moves when a peer starts or stops writing. -->
+            <Panel>
+              <TextBlock x:Name="DropHint" IsVisible="{Binding !ShowTyping}"
+                         Text="Drop files anywhere in the window to offer them to the selected peers."
+                         FontSize="11" Opacity="0.6"/>
+              <TextBlock x:Name="TypingLine" IsVisible="{Binding ShowTyping}" Text="{Binding TypingText}"
+                         FontSize="11" FontStyle="Italic" TextTrimming="CharacterEllipsis"/>
+            </Panel>
             <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4" Margin="0,6,0,0">
               <TextBox x:Name="SearchBox" Grid.Column="0" Text="{Binding SearchText}" Watermark="Search messages…"
                        Height="32" FontSize="12" Padding="8,0" VerticalContentAlignment="Center"/>
