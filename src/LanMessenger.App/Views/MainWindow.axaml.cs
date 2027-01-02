@@ -277,6 +277,7 @@ public partial class MainWindow : Window
     {
         _viewModel = viewModel;
         viewModel.Timeline.CollectionChanged += OnTimelineChanged;
+        viewModel.RangeShown += OnRangeShown;
     }
 
     /// <summary>
@@ -328,6 +329,13 @@ public partial class MainWindow : Window
             _followingBottom = AtBottom();
 
         if (e.ExtentDelta.Y != 0 && _followingBottom)
+        {
+            PinToBottom();
+            return;
+        }
+
+        // The panel under the title was opened, or the window got lower: the newest message stays in view.
+        if (e.ViewportDelta.Y != 0 && _followingBottom)
         {
             PinToBottom();
             return;
@@ -401,22 +409,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ApplyRange_Click(object? sender, RoutedEventArgs e) => await ApplyRangeAsync();
-
     private async void ClearRange_Click(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)
             return;
-        RangeFromPicker.SelectedDate = null;
-        RangeToPicker.SelectedDate = null;
         await _viewModel.ClearRangeCommand.ExecuteAsync(null);
         ScrollToEnd();
     }
 
-    /// <summary>A chosen day rebuilds the timeline at once; the Apply button re-runs the same thing.</summary>
-    private async void RangeDate_Changed(object? sender, SelectionChangedEventArgs e) => await ApplyRangeAsync();
+    private void OnRangeShown(object? sender, EventArgs e)
+    {
+        RangeFromPicker.SelectedDate = _viewModel?.RangeFrom?.LocalDateTime.Date;
+        RangeToPicker.SelectedDate = _viewModel?.RangeTo?.LocalDateTime.Date;
+    }
 
-    private async Task ApplyRangeAsync()
+    /// <summary>A chosen day filters only with Apply; a message about the old dates is out of date now.</summary>
+    private void RangeDate_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        // The picker reports a day a little later, possibly after Apply has already judged it.
+        if (_viewModel is not null &&
+            (_viewModel.RangeFrom?.Date != RangeFromPicker.SelectedDate?.Date ||
+             _viewModel.RangeTo?.Date != RangeToPicker.SelectedDate?.Date))
+            _viewModel.RangeError = "";
+    }
+
+    private async void ApplyRange_Click(object? sender, RoutedEventArgs e)
     {
         if (_viewModel is null)
             return;
@@ -552,8 +569,14 @@ public partial class MainWindow : Window
 
     internal void ShowAbout()
     {
-        if (!ActivateOpenDialog())
-            _ = WithDialogAsync(async () => await new AboutWindow(_viewModel?.Settings).ShowDialog(this));
+        if (ActivateOpenDialog())
+            return;
+        _ = WithDialogAsync(async () =>
+        {
+            var window = new AboutWindow(_viewModel?.Settings);
+            window.LimitHeightTo(Screens.ScreenFromWindow(this));
+            await window.ShowDialog(this);
+        });
     }
 
     /// <summary>Asks the user how to resolve a name that already exists on disk.</summary>

@@ -28,6 +28,8 @@ public sealed class AppSettings
     public bool MinimizeToTray { get; set; } = true;
     /// <summary>Tell the peer of a one-to-one conversation that this user is writing.</summary>
     public bool ShowTyping { get; set; } = true;
+    /// <summary>The search and date rows under the conversation title are open; folded until the user opens them.</summary>
+    public bool ShowSearchPanel { get; set; }
     /// <summary>Hours an unanswered offer stays open; 0 means no limit.</summary>
     public int OfferLifetimeHours { get; set; } = 24;
     public bool CheckForUpdates { get; set; } = true;
@@ -49,6 +51,7 @@ public sealed class AppSettings
         ShowMessagePopups = ShowMessagePopups,
         MinimizeToTray = MinimizeToTray,
         ShowTyping = ShowTyping,
+        ShowSearchPanel = ShowSearchPanel,
         OfferLifetimeHours = OfferLifetimeHours,
         CheckForUpdates = CheckForUpdates,
         LastUpdateCheckUtc = LastUpdateCheckUtc,

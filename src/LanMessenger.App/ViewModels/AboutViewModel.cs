@@ -21,7 +21,8 @@ public partial class AboutViewModel : ObservableObject
         _launcher = launcher ?? new PlatformUrlLauncher();
         _checker = checker ?? (() =>
         {
-            var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            // Somebody waits for this answer, so a slow connection gets more time than the check at startup.
+            var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             return new UpdateChecker(http, AppInfo.RepositoryUrl);
         });
         _releaseUrl = $"{AppInfo.RepositoryUrl}/releases/latest";

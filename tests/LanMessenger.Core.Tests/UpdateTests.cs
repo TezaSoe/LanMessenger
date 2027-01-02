@@ -57,6 +57,29 @@ public class UpdateTests
     public void Garbage_is_not_a_version(string text) =>
         Assert.False(SemanticVersion.TryParse(text, out _));
 
+    private sealed class SilentHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("not reached");
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_that_takes_too_long_is_explained_in_plain_words()
+    {
+        var checker = new UpdateChecker(new HttpClient(new SilentHandler())
+        {
+            Timeout = TimeSpan.FromMilliseconds(50)
+        });
+
+        var result = await checker.CheckAsync("1.0.0");
+
+        Assert.Equal(UpdateStatus.Failed, result.Status);
+        Assert.Equal("GitHub did not answer in time. Check the internet connection and try again.", result.Error);
+    }
+
     [Fact]
     public void Comparison_is_numeric_and_prefers_the_release()
     {

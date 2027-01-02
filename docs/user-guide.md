@@ -32,6 +32,26 @@ message offers **Retry**.
 New messages appear as items in the timeline; the view follows them when you are at the bottom and
 otherwise shows a **New messages ↓** indicator. Opening a conversation starts at the newest item.
 
+The search row and the From/To row under the conversation title can be folded away with the raised arrow
+button at the right of the title: it points down when open and to the right when folded. It is folded at
+first; your choice is the same for every peer and is kept after a restart. Folding does not end a search
+or a date range; the arrow then says "Search active", "Date filter active" or "Search and date filter
+active".
+
+Type a text and press **Search**. Choose From, To or both and press **Apply**: From alone shows everything
+since that day, To alone everything up to and including it. With a search and dates, only messages that
+match the text **and** lie within the dates are shown. Each row has its own **Clear**.
+
+The search and the dates belong to the open conversation: another peer has its own, and yours are still
+there when you come back. Tick **Use the search and the dates for all users' conversations** below the two
+rows before you press **Search** or **Apply** to use them everywhere: Search then lists the matches of all
+of them, and opening a peer shows those of that peer.
+
+When you send or receive a message that does not match, a line above the message box says that it is
+hidden, and it is still there when you come back from another peer; **Show all** clears the search and the
+dates. While a filter hides new messages, the sender does
+not get "Read". **Open** in the new-message window clears the filters too.
+
 The **🙂** button beside **Send** opens an emoji picker grouped into Smileys, Gestures, Hearts,
 Animals, Food, Activities, Objects and Symbols, with a **Recent** row of the last 16 used emoji.
 Clicking an emoji inserts it at the caret or replaces the selection, keeps the rest of the draft, and

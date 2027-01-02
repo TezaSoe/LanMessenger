@@ -104,3 +104,20 @@
   version changes. After any other failure no connection is opened for a notice for 30 seconds.
 - `MainViewModel.Typing.cs` decides when to send (text really changed, exactly one recipient, at most
   every 3 seconds) and hides a peer's line after 5 seconds without a new notice.
+
+## Search panel and About window
+- `MainViewModel.SearchPanel.cs` holds the folded state (`AppSettings.ShowSearchPanel`, folded by default, one for all peers)
+  and the mark on the folded arrow.
+- A `TimelineFilter` holds the searched text and the days, joined with AND. Each peer has its own
+  (`_peerFilters`); one set while `SearchAllConversations` is ticked is shared by all and replaces them (`_sharedFilter`).
+  `_filter` is the one in effect. Whatever changes it or the peer calls `ReloadTimelineAsync`, the only way
+  to fill the timeline; `_timelineLoad` drops the result of an outdated load.
+- New items of every conversation go through `AddLiveMessage` / `AddLiveTransfer`: what the filter of that
+  peer hides is kept in `_hiddenItems` until a filter shows it. `HiddenNew` is the number for the selected peer,
+  announced above the message box.
+- The date pickers are not bound: `MainWindow` copies them on Apply, and `RangeShown` tells it to show the days of the view model.
+- `FilterHidesNewMessages`: no read receipts are sent, and `OpenConversation` (popup) clears the filters.
+- Folding changes the height of the message list. `MainWindow.OnScrollChanged` pins the newest message
+  when the viewport height changes and the reader was at the end.
+- `AboutWindow` uses `SizeToContent="Height"`. `LimitHeightTo` is needed because Avalonia limits such a
+  window by the whole screen (on macOS and Linux), not by the area without the menu bar or panels.

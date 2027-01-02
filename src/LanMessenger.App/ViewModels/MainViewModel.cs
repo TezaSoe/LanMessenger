@@ -49,6 +49,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _hiddenHeader = new HiddenHeaderViewModel(RefreshPeerRows);
         _pastedFolder = PastedImageStore.ForDataFolder(dataFolder ?? AppInfo.DataFolder);
         Settings = settings;
+        _isSearchPanelOpen = settings.ShowSearchPanel;
 
         if (_nicknames is not null)
             _nicknames.Changed += OnNicknameChanged;
@@ -98,7 +99,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Sends the read receipt for the open conversation, but only while it is really being read.</summary>
     public void MarkConversationRead()
     {
-        if (!IsWindowActive || SelectedPeer is not { } peer)
+        // Behind a filter the new messages may not be on screen: no receipt until it is cleared.
+        if (!IsWindowActive || FilterHidesNewMessages || SelectedPeer is not { } peer)
             return;
         peer.Unread = 0;
         NewMessages.Remove(peer.NodeId);
@@ -109,6 +111,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// Opens a sender's conversation from the popup. Open means the user is looking at it now, so the
     /// conversation is selected, its row goes, and — while the window has not gained focus yet — it is
     /// marked read here. Selecting it already marks it read once the window is active.
+    /// A filter that would hide the announced message is cleared.
     /// </summary>
     public void OpenConversation(string nodeId)
     {
@@ -117,6 +120,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var wasActive = IsWindowActive;
         if (SelectedPeer != peer)
             SelectedPeer = peer;
+        // After the selection: this is the filter of the conversation that is opened.
+        if (FilterHidesNewMessages)
+            ShowAllCommand.Execute(null);
         NewMessages.Remove(peer.NodeId);
         if (wasActive)
             return;
@@ -297,8 +303,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var message in sent)
                 {
                     MarkHistory(message.PeerNodeId, message.PeerName);
-                    if (SelectedPeer is { } peer && message.PeerNodeId == peer.NodeId)
-                        AddOrUpdateMessage(message);
+                    AddLiveMessage(message);
                 }
                 UpdateStatus();
             });
@@ -539,10 +544,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         MarkHistory(message.PeerNodeId, message.PeerName);
         ClearTyping(message.PeerNodeId);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == message.PeerNodeId;
+        AddLiveMessage(message);
         if (isCurrent)
         {
-            AddOrUpdateMessage(message);
-            if (IsWindowActive)
+            if (IsWindowActive && !FilterHidesNewMessages)
                 MarkConversationRead();
             else if (_peerIndex.TryGetValue(message.PeerNodeId, out var waitingPeer))
                 waitingPeer.Unread++;
@@ -593,8 +598,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             offer.TransferId, offer.FromNodeId, offer.FromNodeId,
             SelectedPeer is { } selected && selected.NodeId == offer.FromNodeId);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == offer.FromNodeId;
-        if (isCurrent)
-            AddTransferToTimeline(transfer);
+        AddLiveTransfer(transfer);
 
         // An offer is unread mail like a message: it badges the sender and joins the popup, unless
         // that conversation is already on screen in the focused window.
@@ -630,8 +634,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _transferIndex[progress.TransferId] = transfer;
             Transfers.Insert(0, transfer);
             HasTransfers = true;
-            if (SelectedPeer is { } current && current.NodeId == transfer.PeerNodeId)
-                AddTransferToTimeline(transfer);
+            AddLiveTransfer(transfer);
         }
 
         // A copying download reports every chunk; repainting the card that often makes it crawl and
@@ -726,13 +729,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         NotifyRecipients();
         if (!_syncingRows)
             RaiseSelectedRow();
-        if (value is not null)
-        {
-            _ = LoadConversationAsync(value);
-            return;
-        }
-        // The peer left or was deselected: its messages must not stay under "Select a peer".
-        ClearTimeline();
+        ShowFilterOf(value);
+        // Without a peer this empties the timeline: nothing may stay under "Select a peer".
+        _ = ReloadTimelineAsync();
     }
 
     private void ClearTimeline()
@@ -748,47 +747,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private long? _oldestLoadedUnixMs;
 
-    /// <summary>UTC bounds of the active From/To filter; null means all history.</summary>
-    private (DateTimeOffset FromUtc, DateTimeOffset ToUtcExclusive)? _activeRange;
+    public bool HasActiveRange => _filter.Range is not null;
 
-    public bool HasActiveRange => _activeRange is not null;
-
-    /// <summary>Local calendar day the filtered history starts at (empty: all history).</summary>
+    /// <summary>Local calendar day the filtered history starts at (empty: from the first message).</summary>
     [ObservableProperty]
     private DateTimeOffset? _rangeFrom;
 
-    /// <summary>Local calendar day the filtered history ends at, inclusive (empty: all history).</summary>
+    /// <summary>Local calendar day the filtered history ends at, inclusive (empty: up to the newest message).</summary>
     [ObservableProperty]
     private DateTimeOffset? _rangeTo;
 
     /// <summary>
-    /// Rebuilds the timeline from disk for the chosen From/To days. Either side empty means all
-    /// history; the range also bounds paging, search and export.
+    /// Rebuilds the timeline from disk for the chosen From/To days. One day alone leaves the other side
+    /// open; none means all history. The range also bounds paging and search. When From is after To
+    /// nothing changes but <see cref="RangeError"/>.
     /// </summary>
     [RelayCommand]
     public async Task ApplyRangeAsync()
     {
-        if (SelectedPeer is not { } peer)
+        var filter = _filter with { From = RangeFrom, To = RangeTo };
+        if (filter.Range is { } range && range.ToUtcExclusive <= range.FromUtc)
+        {
+            RangeError = "The From date is after the To date. Choose the dates again.";
             return;
-
-        if (RangeFrom is not { } from || RangeTo is not { } to)
-        {
-            _activeRange = null;
-        }
-        else
-        {
-            var start = new DateTimeOffset(from.LocalDateTime.Date);
-            var endExclusive = new DateTimeOffset(to.LocalDateTime.Date.AddDays(1));
-            if (endExclusive <= start)
-            {
-                StatusText = "The To date is before the From date.";
-                return;
-            }
-            _activeRange = (start.ToUniversalTime(), endExclusive.ToUniversalTime());
         }
 
-        OnPropertyChanged(nameof(HasActiveRange));
-        await LoadConversationAsync(peer);
+        RangeError = "";
+        SetFilter(filter);
+        await ReloadTimelineAsync();
     }
 
     [RelayCommand]
@@ -796,12 +782,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         RangeFrom = null;
         RangeTo = null;
-        if (SelectedPeer is { } peer)
-        {
-            _activeRange = null;
-            OnPropertyChanged(nameof(HasActiveRange));
-            await LoadConversationAsync(peer);
-        }
+        RangeError = "";
+        RangeShown?.Invoke(this, EventArgs.Empty);
+        SetFilter(_filter with { From = null, To = null });
+        await ReloadTimelineAsync();
     }
 
     [ObservableProperty]
@@ -814,9 +798,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnSearchTextChanged(string value) => OnPropertyChanged(nameof(HasSearch));
 
-    private async Task LoadConversationAsync(PeerViewModel peer)
+    private async Task LoadConversationAsync(PeerViewModel peer, int load)
     {
-        var range = _activeRange;
+        var range = _filter.Range;
         var page = range is { } bounds
             ? await _chat.GetConversationRangeAsync(peer.NodeId, bounds.FromUtc, bounds.ToUtcExclusive.AddTicks(-1))
             : await _chat.GetConversationPageAsync(peer.NodeId, DateTimeOffset.MaxValue, HistoryPageSize);
@@ -825,8 +809,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             : await _chat.GetTransfersAsync(peer.NodeId);
         OnUi(() =>
         {
-            // Another peer, or none, was selected while this one was loading.
-            if (SelectedPeer?.NodeId != peer.NodeId)
+            // Another peer or filter, or none, was chosen while this one was loading.
+            if (load != _timelineLoad)
                 return;
             Messages.Clear();
             _messageIndex.Clear();
@@ -876,14 +860,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (SelectedPeer is not { } peer || _oldestLoadedUnixMs is not { } before)
             return false;
 
-        if (_activeRange is { } bounds && before <= bounds.FromUtc.ToUnixTimeMilliseconds())
+        if (_filter.Range is { } bounds && before <= bounds.FromUtc.ToUnixTimeMilliseconds())
             return false;
 
+        var load = _timelineLoad;
         var page = await _chat.GetConversationPageAsync(peer.NodeId,
             DateTimeOffset.FromUnixTimeMilliseconds(before), HistoryPageSize);
-        if (_activeRange is { } range)
+        if (_filter.Range is { } range)
             page = page.Where(m => m.TimestampUtc >= range.FromUtc && m.TimestampUtc < range.ToUtcExclusive).ToList();
-        if (page.Count == 0)
+        // The conversation or its filter changed in the meantime: these messages belong to the old view.
+        if (page.Count == 0 || load != _timelineLoad)
             return false;
 
         OnUi(() =>
@@ -896,42 +882,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool CanLoadOlder => SelectedPeer is not null && _oldestLoadedUnixMs is not null;
-
-    /// <summary>Searches the open conversation (or all of them) and shows the hits with date separators.</summary>
-    [RelayCommand]
-    private async Task SearchAsync()
-    {
-        if (string.IsNullOrWhiteSpace(SearchText))
-            return;
-
-        var peerNodeId = SearchAllConversations ? null : SelectedPeer?.NodeId;
-        var hits = await _chat.SearchMessagesAsync(SearchText.Trim(), peerNodeId, 200);
-        if (_activeRange is { } range)
-            hits = hits.Where(m => m.TimestampUtc >= range.FromUtc && m.TimestampUtc < range.ToUtcExclusive).ToList();
-        OnUi(() =>
-        {
-            Messages.Clear();
-            _messageIndex.Clear();
-            Timeline.Clear();
-            _oldestLoadedUnixMs = null;
-            foreach (var hit in hits)
-                AddOrUpdateMessage(hit);
-            StatusText = hits.Count == 0 ? "No matches." : $"{hits.Count} match(es).";
-            OnPropertyChanged(nameof(ShowEmptyConversation));
-        });
-    }
-
-    /// <summary>Leaves search results and reloads the open conversation.</summary>
-    [RelayCommand]
-    private void ClearSearch()
-    {
-        SearchText = "";
-        StatusText = "";
-        if (SelectedPeer is { } peer)
-            _ = LoadConversationAsync(peer);
-        else
-            ClearTimeline();
-    }
 
     /// <summary>Plain-text or CSV export of one conversation over a date range (local dates, inclusive).</summary>
     public async Task<string> BuildExportAsync(DateTimeOffset from, DateTimeOffset to, bool csv)

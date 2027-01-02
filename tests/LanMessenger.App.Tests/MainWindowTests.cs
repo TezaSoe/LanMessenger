@@ -1497,6 +1497,8 @@ public class MainWindowTests
 
     private static MainWindow CreateWindow(MainViewModel vm)
     {
+        // The layout has to fit with the search rows open, too.
+        vm.IsSearchPanelOpen = true;
         var window = new MainWindow { Width = 700, Height = 480, DataContext = vm };
         window.AttachViewModel(vm);
         window.Show();

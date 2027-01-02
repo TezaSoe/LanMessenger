@@ -12,6 +12,28 @@ All notable changes to LAN Messenger are documented here. The format follows
   beside the name in the peer list. Only that somebody writes is sent, never the text, and only in a
   conversation with one recipient. Turn off your own in Settings: **Show when I'm typing**. Both computers
   need this version; with 1.1.0 everything else works as before.
+- **Fold the search away** — the raised arrow button at the right of the conversation title hides the
+  search row and the From/To row, so the messages get the room. It is folded at first; your choice counts
+  for all peers and is kept after a restart. While a search or a date range is active, the folded arrow
+  says so.
+- An empty result of a search or date range says "No messages match the filter."
+
+### Changed
+
+- **About** is as high as its text: the link to GitHub is visible at once, also after "Check now". It
+  scrolls only on a screen that is too low.
+- **Check now** waits up to 15 seconds instead of 5, and says in plain words when GitHub did not answer.
+- **Search and dates work together** — a message is shown only when it matches both, in whatever order they
+  were set. Each conversation keeps its own search and dates until they are ended with **Clear**. With
+  **Use the search and the dates for all users' conversations** ticked, below the two rows, they count everywhere; it
+  replaces the **All** box that stood beside the search only.
+- A message that is sent or received while a search or dates hide it is announced above the message box, with
+  **Show all** to clear them.
+- **From/To** filter only when **Apply** is pressed, no longer while the days are being chosen. One day alone
+  works too: From shows everything since that day, To everything up to it. When From is after To, a message
+  below the dates says so and the view does not change.
+- While a search or past dates hide new messages, the sender gets no "Read" and the unread number stays.
+  **Open** in the new-message window clears the filters, so that the message is visible.
 
 ### Fixed
 
@@ -19,6 +41,9 @@ All notable changes to LAN Messenger are documented here. The format follows
   connection to the same peer at the same moment.
 - A peer that does not answer no longer holds up messages to other peers while a connection to it is tried.
 - An offer that fails because the connection closed now says so instead of "A task was canceled."
+- When the window gets lower while the newest message is on screen, the message stays there.
+- A search within dates no longer misses hits when there are more than 200 newer ones.
+- **Clear** beside From/To now ends the date range also when no peer is selected.
 
 ## [1.1.0] - 2026-12-27
 
