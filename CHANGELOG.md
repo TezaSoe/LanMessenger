@@ -4,7 +4,10 @@ All notable changes to LAN Messenger are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2027-01-02
+
+Version 1.2.0 and version 1.1.0 see each other, so the computers can be updated one after another. On a
+computer with several user accounts, update the app for all of them. Messages, files and settings are kept.
 
 ### Added
 
@@ -21,7 +24,6 @@ All notable changes to LAN Messenger are documented here. The format follows
   Linux. While the other user is in front, yours is offline and its ports are free; when you are back it
   goes online by itself. Messages to you wait until then, and a running file transfer stops and can go on
   with **Resume**. Locking the screen changes nothing. Both accounts need this version.
-
 - **Linux:** the Automatic status turns to Idle after 5 minutes without input, as on Windows and macOS. This
   needs the GNOME desktop; on another one it stays Active.
 - **macOS:** a double-click on the menu bar icon shows the window. One click opens the menu, as before.
