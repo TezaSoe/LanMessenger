@@ -17,6 +17,8 @@ public static class StartupError
             return $"Another program is already using {number}.\n\n" +
                    "If the other program is an older LAN Messenger (before single-instance support), " +
                    "it may still be running in the tray (Windows) or the menu bar (macOS): quit it there.\n\n" +
+                   "If another user of this computer is signed in, LAN Messenger 1.1.0 or older may still be " +
+                   "running in that account: quit it there.\n\n" +
                    $"Otherwise close that program, or choose a different port in {PortSettingHint} and start LAN Messenger again.";
         }
 

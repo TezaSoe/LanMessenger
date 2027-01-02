@@ -17,20 +17,21 @@ using LanMessenger.Core.Transfers;
 
 namespace LanMessenger.Core.Hosting;
 
-public sealed class MessengerNode : IAsyncDisposable, IChatService
+public sealed partial class MessengerNode : IAsyncDisposable, IChatService
 {
     private readonly WebApplication _app;
     private readonly ITransferStore? _transferStore;
     private readonly TypingNotifier _typing;
     private bool _stopped;
 
-    private MessengerNode(WebApplication app, MessengerOptions options, PeerInfo self,
+    private MessengerNode(WebApplication app, WebApplication hubHost, MessengerOptions options, PeerInfo self,
         PeerRegistry peers, NodeEvents events, HubConnectionPool connections,
         LanKeyAuthenticator authenticator, ISettingsStore settingsStore, AppSettings settings,
         MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery,
         TypingNotifier typing, ITransferStore? transferStore = null)
     {
         _app = app;
+        _hubHost = hubHost;
         _typing = typing;
         Options = options;
         Self = self;
@@ -119,11 +120,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         };
         var peers = new PeerRegistry { Self = self };
 
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
-        {
-            ApplicationName = "LanMessenger.Core",
-            ContentRootPath = options.DataDirectory
-        });
+        var builder = WebApplication.CreateSlimBuilder(HostOptions(options));
 
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Information);
@@ -132,8 +129,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.Logging.AddProvider(new FileLoggerProvider(options.LogDirectory));
 
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenAnyIP(options.HubPort));
-        builder.Services.AddSignalR(hub => hub.MaximumReceiveMessageSize = 4 * 1024 * 1024);
+        ConfigureHub(builder, options);
 
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(identity);
@@ -183,18 +179,14 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
             await app.Services.GetRequiredService<FileTransferService>()
                 .RestoreAsync(transferStore, ct).ConfigureAwait(false);
 
-        app.MapHub<MessengerHub>("/hub");
-        app.MapGet("/health", () => Results.Json(new { nodeId = identity.NodeId, name = options.UserName }));
-        app.MapGet("/files/{transferId:guid}/{fileId}", async (Guid transferId, string fileId, HttpContext http,
-            FileTransferService transfers) => await transfers.ServeFileAsync(http, transferId, fileId));
-
-        await app.StartAsync(ct).ConfigureAwait(false);
+        MapHub(app, identity, options);
+        var hubHost = await StartFirstHostAsync(app, options, ct).ConfigureAwait(false);
 
         var pool = app.Services.GetRequiredService<HubConnectionPool>();
         var messaging = app.Services.GetRequiredService<MessageService>();
         var transfers = app.Services.GetRequiredService<FileTransferService>();
         var discovery = app.Services.GetRequiredService<UdpDiscoveryService>();
-        var node = new MessengerNode(app, options, self, peers, events, pool, authenticator,
+        var node = new MessengerNode(app, hubHost, options, self, peers, events, pool, authenticator,
             store, stored, messaging, transfers, discovery,
             app.Services.GetRequiredService<TypingNotifier>(),
             app.Services.GetService<ITransferStore>());
@@ -210,6 +202,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         await discovery.StartAsync(ct).ConfigureAwait(false);
         await node.SetPresenceModeAsync(options.PresenceMode, saveSettings: false, ct).ConfigureAwait(false);
         node.StartPresenceWatcher();
+        node.StartSessionWatcher();
         return node;
     }
 
@@ -434,6 +427,7 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
         log.LogInformation("Shutdown: node stopping");
         try
         {
+            await StopSessionWatcherAsync().ConfigureAwait(false);
             await Discovery.StopAsync().ConfigureAwait(false);
             log.LogInformation("Shutdown: discovery stopped");
 
@@ -445,7 +439,9 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
             using var timeout = new CancellationTokenSource(Options.ShutdownTimeout);
             try
             {
-                await _app.StopAsync(timeout.Token).ConfigureAwait(false);
+                // While away the host is stopped already.
+                if (!IsAway)
+                    await _hubHost.StopAsync(timeout.Token).ConfigureAwait(false);
                 log.LogInformation("Shutdown: hub host stopped");
             }
             catch (OperationCanceledException)
@@ -464,6 +460,8 @@ public sealed class MessengerNode : IAsyncDisposable, IChatService
     public async ValueTask DisposeAsync()
     {
         await StopAsync().ConfigureAwait(false);
+        if (!ReferenceEquals(_hubHost, _app))
+            await _hubHost.DisposeAsync().ConfigureAwait(false);
         await _app.DisposeAsync().ConfigureAwait(false);
     }
 }

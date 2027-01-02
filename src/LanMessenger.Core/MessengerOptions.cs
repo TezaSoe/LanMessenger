@@ -26,6 +26,15 @@ public sealed class MessengerOptions
     /// <summary>Where idle time comes from; tests supply a fake. Null means unavailable, so Active.</summary>
     public Presence.IIdleTimeSource? IdleTimeSource { get; set; }
 
+    /// <summary>
+    /// Tells when the computer is switched to another user account, which then needs the ports. Null
+    /// (the default) never goes offline for that.
+    /// </summary>
+    public Session.ISessionSource? SessionSource { get; set; }
+
+    /// <summary>How long a start waits for a message port that is in use before it fails.</summary>
+    public TimeSpan HubPortWait { get; set; } = TimeSpan.Zero;
+
     /// <summary>Extra hosts probed by discovery (used for manual peers and tests).</summary>
     public List<string> UnicastTargets { get; } = [];
 

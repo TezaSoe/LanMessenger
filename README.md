@@ -154,11 +154,21 @@ address inside one of this machine's own subnets is preferred, so a peer that ad
 interfaces (a VPN or Tailscale utun, a disconnected adapter) is still reachable. Tunnels and
 link-local addresses are also left out of our own advertisement.
 
-### Windows: a port error after switching to another user account
+### Two user accounts on one computer
 
-*Switch user* does not end the programs of the first account, so its LAN Messenger still holds port
-24701 and a second one cannot start on it. Quit the app from the tray in the first account before
-switching. Locking the screen (Win+L) and coming back to the same account is not affected.
+Switching to another user account does not end the programs of the first one, and the ports can belong
+to only one app at a time. From version 1.2.0 on, LAN Messenger follows the switch on Windows, macOS and
+Linux: when another user is signed in and in front, the app of the first account goes offline and closes
+its ports, and it comes back online by itself a few seconds after you return to that account. Nothing
+has to be quit. Locking the screen alone changes nothing.
+
+If a port error still appears, or the status line says that the port is used by another program or user
+account:
+
+- The other account may run version 1.1.0 or older, which keeps the port. Update it, or quit the app there
+  before switching.
+- On Linux the switch is read from systemd-logind. Without it, quit the app before switching.
+- Two users who work at the same moment, for example on a Remote Desktop server, are not supported.
 
 ### Where are the logs and settings?
 

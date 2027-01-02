@@ -26,6 +26,7 @@ flowchart LR
 | Hub | `LanMessenger.Core/Hubs/LanMessengerHub` (ASP.NET Core SignalR on Kestrel) | messaging, receipts, offers, transfer signalling |
 | Hub client | `LanMessenger.Core/Peers/HubConnectionPool` | outgoing connections per peer, connect timeouts |
 | Messaging | `LanMessenger.Core/Messaging/MessageService` | store, outbox, retry, delivery states |
+| Switch user | `LanMessenger.Core/Session`, `Hosting/MessengerNode.Session.cs` | closes the ports while another user account is in front |
 | Typing notices | `LanMessenger.Core/Messaging/TypingNotifier` | tells one peer that the user writes; not stored, not retried |
 | Transfers | `LanMessenger.Core/Transfers/FileTransferService` | offer/accept, streaming, resume, SHA-256, stall timeout |
 | Storage | `LanMessenger.Core/Storage` (EF Core + SQLite) | messages, transfers, settings JSON |

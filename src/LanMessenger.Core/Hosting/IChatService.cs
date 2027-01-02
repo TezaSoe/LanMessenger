@@ -25,6 +25,9 @@ public interface IChatService
     /// <summary>A peer started or stopped writing to this user.</summary>
     event EventHandler<PeerTyping>? PeerTypingChanged { add { } remove { } }
 
+    /// <summary>A sentence about this computer's own connection for the status line; empty ends it.</summary>
+    event EventHandler<string>? ConnectionNotice { add { } remove { } }
+
     /// <summary>Tells one peer that this user is writing or stopped. Only a hint: a failure is ignored.</summary>
     Task NotifyTypingAsync(string peerNodeId, bool typing) => Task.CompletedTask;
 

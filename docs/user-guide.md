@@ -105,6 +105,14 @@ told. Clicking into the box or selecting text does not count as typing, and the 
 sent before you press Send. To stop telling others, clear **Settings → Show when I'm typing**; you
 still see when they write. Both computers need version 1.2.0 or later.
 
+## Several users on one computer
+
+When you switch to another user account without signing out, your app stays open but goes offline as
+soon as the other user has signed in, because only one app at a time can use the ports of the computer.
+Your peers see you as offline, their messages wait, and a running file transfer stops. When you come back,
+the app is online again after a few seconds and the messages arrive; press **Resume** on a transfer that
+stopped. Locking the screen, or a sign-in screen without another user, changes nothing.
+
 ## Nicknames
 
 Right-click a peer and choose **Set nickname…** to give it a name of your own; **Clear nickname**

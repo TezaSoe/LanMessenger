@@ -46,6 +46,9 @@ public sealed class FileTransferService : IAsyncDisposable
         /// </summary>
         public bool Answered { get; set; }
 
+        /// <summary>The cancellation came from <see cref="PauseDownloadsAsync"/>, not from the user.</summary>
+        public volatile bool Paused;
+
         /// <summary>Planned target and finished flag of each file, kept in memory across resumes.</summary>
         public Dictionary<string, IncomingFileState> Files { get; } = new(StringComparer.Ordinal);
         public string CurrentState = "offered";
@@ -389,6 +392,11 @@ public sealed class FileTransferService : IAsyncDisposable
                 // does not see "Cancelled by the receiver" and the card can resume after a restart.
                 if (_disposed)
                     return;
+                if (incoming.Paused)
+                {
+                    Report(incoming.Offer, incoming.Offer.Title, 0, TransferStates.Failed, PausedText);
+                    return;
+                }
                 // Cancelled while connecting: report it as a cancel, not as a dead sender, so the
                 // sender's card reads "Cancelled by the receiver" instead of staying "Offered".
                 Report(incoming.Offer, incoming.Offer.Title, 0, "cancelled");
@@ -597,6 +605,36 @@ public sealed class FileTransferService : IAsyncDisposable
             return;
         }
         incoming.Cancellation.Cancel();
+    }
+
+    /// <summary>Shown on both cards of a download that a user switch stopped.</summary>
+    internal const string PausedText = "Interrupted: the receiving computer was switched to another user.";
+
+    /// <summary>
+    /// Stops the running downloads before this node goes offline. The cards offer Resume and the data
+    /// received so far is kept. Waits at most <paramref name="limit"/> for the senders to be told.
+    /// </summary>
+    public async Task PauseDownloadsAsync(TimeSpan limit)
+    {
+        var running = _incoming.Values.Where(i => i.Task is { IsCompleted: false }).ToList();
+        if (running.Count == 0)
+            return;
+        foreach (var incoming in running)
+        {
+            incoming.Paused = true;
+            await incoming.Cancellation.CancelAsync().ConfigureAwait(false);
+        }
+
+        using var timeout = new CancellationTokenSource(limit);
+        try
+        {
+            await Task.WhenAll(running.Select(i => i.Task!)).WaitAsync(timeout.Token).ConfigureAwait(false);
+            Task[] reports;
+            lock (_statusLock)
+                reports = [.. _statusTails.Values];
+            await Task.WhenAll(reports).WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { /* the peers learn it when they ask again */ }
     }
 
     public void Cancel(Guid transferId)
@@ -871,7 +909,9 @@ public sealed class FileTransferService : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            if (!_disposed)
+            if (incoming.Paused)
+                Report(offer, offer.Title, totalReceived, TransferStates.Failed, PausedText);
+            else if (!_disposed)
                 Report(offer, offer.Title, totalReceived, "cancelled");
         }
         catch (SourceFileProblemException problem)
