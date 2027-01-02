@@ -22,17 +22,20 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
     private readonly WebApplication _app;
     private readonly ITransferStore? _transferStore;
     private readonly TypingNotifier _typing;
+    private readonly IdentityKey _identityKey;
     private bool _stopped;
 
     private MessengerNode(WebApplication app, WebApplication hubHost, MessengerOptions options, PeerInfo self,
         PeerRegistry peers, NodeEvents events, HubConnectionPool connections,
         LanKeyAuthenticator authenticator, ISettingsStore settingsStore, AppSettings settings,
         MessageService messaging, FileTransferService transfers, UdpDiscoveryService discovery,
-        TypingNotifier typing, ITransferStore? transferStore = null)
+        TypingNotifier typing, SecureConnector connector, IdentityKey identityKey, ITransferStore? transferStore = null)
     {
         _app = app;
         _hubHost = hubHost;
         _typing = typing;
+        Connector = connector;
+        _identityKey = identityKey;
         Options = options;
         Self = self;
         Peers = peers;
@@ -71,6 +74,7 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
     public NodeEvents Events { get; }
     public HubConnectionPool Connections { get; }
     public LanKeyAuthenticator Authenticator { get; }
+    public SecureConnector Connector { get; }
     public ISettingsStore SettingsStore { get; }
     public AppSettings Settings { get; private set; }
     public MessageService Messaging { get; }
@@ -90,10 +94,26 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
         IMessageStore? messageStore = null,
         CancellationToken ct = default)
     {
-        Directory.CreateDirectory(options.DataDirectory);
+        PrivateFiles.ProtectDirectory(options.DataDirectory);
         Directory.CreateDirectory(options.DownloadDirectory);
 
         var identity = NodeIdentity.LoadOrCreate(options.DataDirectory);
+        var identityKey = IdentityKey.LoadOrCreate(options.DataDirectory);
+        try
+        {
+            return await CreateAsync(options, identity, identityKey, settingsStore, messageStore, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            identityKey.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<MessengerNode> CreateAsync(MessengerOptions options, NodeIdentity identity,
+        IdentityKey identityKey, ISettingsStore? settingsStore, IMessageStore? messageStore, CancellationToken ct)
+    {
+        var peerKeys = PeerKeyStore.Load(options.DataDirectory, options.TimeProvider);
         ISettingsStore store = settingsStore ?? new JsonSettingsStore(options.DataDirectory);
         var stored = await store.LoadAsync(ct).ConfigureAwait(false);
         stored.UserName = options.UserName;
@@ -119,6 +139,7 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
             LastSeenUtc = options.TimeProvider.GetUtcNow()
         };
         var peers = new PeerRegistry { Self = self };
+        var connector = new SecureConnector(identity, identityKey, peerKeys, authenticator, peers, options);
 
         var builder = WebApplication.CreateSlimBuilder(HostOptions(options));
 
@@ -129,11 +150,12 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.Logging.AddProvider(new FileLoggerProvider(options.LogDirectory));
 
-        ConfigureHub(builder, options);
+        ConfigureHub(builder, options, connector);
 
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(identity);
         builder.Services.AddSingleton(authenticator);
+        builder.Services.AddSingleton(connector);
         builder.Services.AddSingleton(events);
         builder.Services.AddSingleton(peers);
         builder.Services.AddSingleton(store);
@@ -188,7 +210,7 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
         var discovery = app.Services.GetRequiredService<UdpDiscoveryService>();
         var node = new MessengerNode(app, hubHost, options, self, peers, events, pool, authenticator,
             store, stored, messaging, transfers, discovery,
-            app.Services.GetRequiredService<TypingNotifier>(),
+            app.Services.GetRequiredService<TypingNotifier>(), connector, identityKey,
             app.Services.GetService<ITransferStore>());
 
         messaging.Start();
@@ -463,5 +485,6 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
         if (!ReferenceEquals(_hubHost, _app))
             await _hubHost.DisposeAsync().ConfigureAwait(false);
         await _app.DisposeAsync().ConfigureAwait(false);
+        _identityKey.Dispose();
     }
 }

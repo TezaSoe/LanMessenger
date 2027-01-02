@@ -107,8 +107,7 @@ public class HubConnectionPoolTests
         var dir = Path.Combine(Path.GetTempPath(), "messenger-pool-" + dirSuffix);
         var identity = NodeIdentity.LoadOrCreate(dir);
         return new HubConnectionPool(
-            identity,
-            new LanKeyAuthenticator(null),
+            TestPeer.ConnectorFor(identity, dir),
             new MessengerOptions(),
             NullLogger<HubConnectionPool>.Instance);
     }
@@ -225,10 +224,10 @@ public class HubConnectionPoolTests
             TimeProvider = clock,
             ConnectTimeout = TimeSpan.FromSeconds(3)
         };
-        var identity = NodeIdentity.LoadOrCreate(
-            Path.Combine(Path.GetTempPath(), "messenger-pool-" + Guid.NewGuid().ToString("N")));
+        var dir = Path.Combine(Path.GetTempPath(), "messenger-pool-" + Guid.NewGuid().ToString("N"));
+        var identity = NodeIdentity.LoadOrCreate(dir);
         var pool = new HubConnectionPool(
-            identity, new LanKeyAuthenticator(null), options, NullLogger<HubConnectionPool>.Instance);
+            TestPeer.ConnectorFor(identity, dir), options, NullLogger<HubConnectionPool>.Instance);
         var unreachable = new UnresponsiveConnection();
         pool.ConnectFactory = _ => unreachable;
 

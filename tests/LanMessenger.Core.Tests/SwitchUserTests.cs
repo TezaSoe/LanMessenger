@@ -290,8 +290,10 @@ public class SwitchUserTests
 
         await alice.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
 
-        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
-        var health = await http.GetStringAsync($"http://127.0.0.1:{bob.Options.HubPort}/health");
+        using var visitor = TestPeer.Create(cluster, "Visitor");
+        bob.Peers.Upsert(visitor.Info);
+        using var http = visitor.ClientFor(bob);
+        var health = await http.GetStringAsync("/health");
         Assert.Contains(bob.Self.NodeId, health);
     }
 

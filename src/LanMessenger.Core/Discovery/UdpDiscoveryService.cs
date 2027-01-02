@@ -300,7 +300,6 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
                 AppVersion = packet.AppVersion,
                 Addresses = addresses,
                 LastSeenUtc = _options.TimeProvider.GetUtcNow(),
-                ClockSkewSeconds = packet.TimestampUnix - _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds(),
                 Status = PresenceStatusNames.FromWire(packet.Status)
             };
 

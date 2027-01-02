@@ -66,10 +66,10 @@ public sealed class TransferRestoreTests : IDisposable
             NodeId = "alice", UserName = "Alice", HostName = "alice-pc",
             HubPort = 12345, Addresses = ["127.0.0.1"]
         });
-        var auth = new LanKeyAuthenticator(null);
+        var connector = TestPeer.ConnectorFor(identity, Path.Combine(_directory, "identity"));
         return new FileTransferService(options, identity, peers,
-            new HubConnectionPool(identity, auth, options, NullLogger<HubConnectionPool>.Instance),
-            auth, events ?? new NodeEvents(), NullLogger<FileTransferService>.Instance,
+            new HubConnectionPool(connector, options, NullLogger<HubConnectionPool>.Instance),
+            connector, events ?? new NodeEvents(), NullLogger<FileTransferService>.Instance,
             transferStore: store);
     }
 

@@ -13,43 +13,32 @@ public sealed class MessengerHub : Hub
 
     private readonly NodeIdentity _identity;
     private readonly PeerRegistry _peers;
-    private readonly LanKeyAuthenticator _auth;
     private readonly NodeEvents _events;
     private readonly ILogger<MessengerHub> _logger;
 
-    public MessengerHub(NodeIdentity identity, PeerRegistry peers, LanKeyAuthenticator auth, NodeEvents events,
+    public MessengerHub(NodeIdentity identity, PeerRegistry peers, NodeEvents events,
         ILogger<MessengerHub> logger)
     {
         _identity = identity;
         _peers = peers;
-        _auth = auth;
         _events = events;
         _logger = logger;
     }
 
     public override async Task OnConnectedAsync()
     {
+        // Who it is was settled before the first HTTP byte; see SecureConnector.
         var http = Context.GetHttpContext();
-        var query = http?.Request.Query;
-        var nodeId = query?["nodeId"].ToString() ?? "";
-        var tsRaw = query?["ts"].ToString();
-        var sig = query?["sig"].ToString() ?? "";
-
-        // With no LAN key there is no signature, so the timestamp proves nothing and is not checked:
-        // a peer whose clock is days off must still connect. With a key, a large skew is a rejection
-        // (it bounds signature replay) and is logged, because the peer only sees a closed socket.
-        var auth = _auth.VerifyConnection(nodeId, tsRaw, sig);
+        var nodeId = http?.Features.Get<ConnectedPeer>()?.NodeId ?? "";
         var rejection =
-            string.IsNullOrWhiteSpace(nodeId) ? "node id missing"
-            : nodeId == _identity.NodeId ? "node id is our own"
-            : !auth.Ok ? auth.Reason
+            nodeId.Length == 0 ? "connection was not checked"
             : _peers.Find(nodeId) is null ? "unknown peer"
             : null;
 
         if (rejection is not null)
         {
             _logger.LogWarning("Rejected connection from {NodeId} ({Address}): {Reason}",
-                string.IsNullOrWhiteSpace(nodeId) ? "(none)" : nodeId,
+                nodeId.Length == 0 ? "(none)" : nodeId,
                 http?.Connection.RemoteIpAddress?.ToString() ?? "unknown address",
                 rejection);
             Context.Abort();

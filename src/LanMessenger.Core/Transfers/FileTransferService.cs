@@ -58,11 +58,13 @@ public sealed class FileTransferService : IAsyncDisposable
 
     private sealed record IncomingFileState(string? LocalPath, bool IsCompleted);
 
+    /// <summary>Carries the access token of a file. Not in the address, which ends up in logs more easily.</summary>
+    internal const string TokenHeader = "X-LanMessenger-Token";
+
     private readonly MessengerOptions _options;
     private readonly NodeIdentity _identity;
     private readonly PeerRegistry _peers;
     private readonly HubConnectionPool _connections;
-    private readonly LanKeyAuthenticator _auth;
     private readonly NodeEvents _events;
     private readonly ILogger<FileTransferService> _logger;
     private readonly HttpClient _http;
@@ -94,7 +96,7 @@ public sealed class FileTransferService : IAsyncDisposable
     public Func<NameConflictRequest, CancellationToken, Task<NameConflictDecision>>? ConflictResolver { get; set; }
 
     public FileTransferService(MessengerOptions options, NodeIdentity identity, PeerRegistry peers,
-        HubConnectionPool connections, LanKeyAuthenticator auth, NodeEvents events, ILogger<FileTransferService> logger,
+        HubConnectionPool connections, SecureConnector connector, NodeEvents events, ILogger<FileTransferService> logger,
         ITransferStore? transferStore = null, HttpMessageHandler? httpHandler = null,
         Func<Exception, string?>? localNetworkHint = null)
     {
@@ -102,14 +104,13 @@ public sealed class FileTransferService : IAsyncDisposable
         _identity = identity;
         _peers = peers;
         _connections = connections;
-        _auth = auth;
         _events = events;
         _logger = logger;
         _log = logger;
         _store = transferStore;
         _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
         _http = new HttpClient(httpHandler ??
-            new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = options.ConnectTimeout, UseProxy = false })
+            connector.CreateHandler(peers.Find))
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
@@ -401,9 +402,10 @@ public sealed class FileTransferService : IAsyncDisposable
                 // sender's card reads "Cancelled by the receiver" instead of staying "Offered".
                 Report(incoming.Offer, incoming.Offer.Title, 0, "cancelled");
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                Report(incoming.Offer, incoming.Offer.Title, 0, "failed", "Sender did not respond.");
+                Report(incoming.Offer, incoming.Offer.Title, 0, "failed",
+                    PeerRefusedException.In(ex)?.Message ?? "Sender did not respond.");
             }
         }, CancellationToken.None);
         return TransferStartOutcome.Started;
@@ -1187,14 +1189,9 @@ public sealed class FileTransferService : IAsyncDisposable
     private async Task<long> DownloadFileAsync(PeerInfo peer, FileOfferDto offer, FileEntryDto entry,
         string partial, long offset, long alreadyReceived, CancellationToken ct)
     {
-        var address = NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
-        var ts = _options.TimeProvider.GetUtcNow().ToUnixTimeSeconds();
-        var sig = Uri.EscapeDataString(_auth.BuildDownloadSignature(_identity.NodeId, ts));
-        var url = $"http://{address}:{peer.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
-                  $"?token={Uri.EscapeDataString(entry.AccessToken)}&nodeId={Uri.EscapeDataString(_identity.NodeId)}" +
-                  $"&ts={ts}&sig={sig}";
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            SecureConnector.UrlFor(peer.NodeId, $"/files/{offer.TransferId:N}/{Uri.EscapeDataString(entry.FileId)}"));
+        request.Headers.Add(TokenHeader, entry.AccessToken);
         if (offset > 0)
             request.Headers.Range = new RangeHeaderValue(offset, null);
 
@@ -1259,6 +1256,10 @@ public sealed class FileTransferService : IAsyncDisposable
         {
             // macOS Local Network permission missing: "No route to host" is a permission block, not a dead peer.
             throw new TimeoutException(hint);
+        }
+        catch (HttpRequestException ex) when (PeerRefusedException.In(ex) is { } refused)
+        {
+            throw refused;
         }
         catch (HttpRequestException ex) when (ex.InnerException is TimeoutException || ex.HttpRequestError == HttpRequestError.ConnectionError)
         {
@@ -1806,18 +1807,14 @@ public sealed class FileTransferService : IAsyncDisposable
             return;
         }
 
-        var query = context.Request.Query;
-        var token = query["token"].ToString();
-        var nodeId = query["nodeId"].ToString();
-        var tsRaw = query["ts"].ToString();
-        var sig = query["sig"].ToString();
-        if (!long.TryParse(tsRaw, out var ts) ||
-            !_auth.VerifyDownloadSignature(nodeId, ts, sig))
+        // The offer belongs to one peer, and the connection says who is asking.
+        if (context.Features.Get<ConnectedPeer>()?.NodeId != transfer.PeerNodeId)
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
 
+        var token = context.Request.Headers[TokenHeader].ToString();
         var file = transfer.Files.FirstOrDefault(f => f.FileId == fileId);
         if (file is null || !CryptographicOperations.FixedTimeEquals(
                 System.Text.Encoding.UTF8.GetBytes(file.Token), System.Text.Encoding.UTF8.GetBytes(token)))

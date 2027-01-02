@@ -6,7 +6,25 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ## [Unreleased]
 
+**Update all computers together.** This version talks only over encrypted connections, so it cannot exchange
+messages or files with 1.2.0 and older. They still appear in the list. On a computer with several user
+accounts, update the app for all of them. Messages, files and settings are kept.
+
+### Added
+
+- **Encryption** — messages, typing notices and files travel over TLS 1.2 or 1.3. There is no switch to turn it
+  off and no fall back to an unencrypted connection.
+- **Each computer has its own key** — it is made at the first start and proves who the computer is. The key of
+  another computer is remembered at the first contact. When another key shows up later under the same
+  identity, nothing is sent or received, also after a restart, and the message says why.
+- The LAN key now protects the first contact as well: somebody between two computers who does not know it
+  cannot pass himself off as one of them.
+
 ### Changed
+
+- A file can be downloaded only by the peer it was offered to, even if somebody else knows the access token.
+- Different clocks no longer stop computers that use a LAN key.
+- On macOS and Linux other users of the computer can no longer read the data folder.
 
 - **Settings** has two tabs, General and Security. The shared LAN key is now under Security; everything else
   is under General. Save, Cancel and the message after saving are below both.

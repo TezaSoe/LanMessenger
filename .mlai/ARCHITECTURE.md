@@ -94,6 +94,22 @@
   `SetEnabled(true)` clears the marker. `StartupEntrySync` updates a stale path but never re-enables a
   disabled entry.
 
+## Encryption and identity (src/LanMessenger.Core/Security)
+- `SecureConnector` is the only way between two nodes. Client side: the `ConnectCallback` of its HTTP handler
+  returns a stream that has finished TLS and `ConnectionCheck`. The address is `http://<node id>.peer.invalid`:
+  plain `http` on purpose, because encryption is below it, and a name that no other handler can reach. Server
+  side: Kestrel connection middleware after `UseHttps`, before the HTTP parser. It sets the `ConnectedPeer`
+  feature; the hub and `ServeFileAsync` take the node id only from there.
+- Never add another `HttpClient`, `http://<address>` or listener for peers, and no option that allows plain text.
+- `ConnectionCheck` byte layout and `PeerRefusal` numbers are protocol. A change needs a new `Version`.
+- `IdentityKey` stores PKCS#8 (`identity.key`); the certificate is made again at each start, only the hash of the
+  public key (`KeyId`) counts. Windows: DPAPI for the file, and one key store entry with a fixed name per data
+  folder while the app runs. macOS: loading the PKCS#12 makes a temporary keychain.
+- `peer-keys.json` is not `known-peers.json`: it must never start empty by itself. Unreadable security data throws
+  `SecurityDataException`, whose text goes to the user unchanged.
+- A peer with another LAN key or another key gets a `PeerRefusedException` whose message is for the user.
+- No clock takes part in any decision about a connection.
+
 ## Connections and typing notices
 - `HubConnectionPool.GetAsync` opens connections behind one gate per peer. Only the caller that holds the
   gate may replace a connection that is not connected: outside it, that can be the one another caller is
