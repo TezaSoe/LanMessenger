@@ -208,12 +208,15 @@ sending the offer without it.
 
 ## Settings
 
+Settings has two tabs, **General** and **Security**. **Save** stores the changes of both.
+
+### General
+
 | Setting | What it does |
 | --- | --- |
 | Display name | The name peers see. |
 | Download folder | Where accepted files are saved. |
 | Hub port / discovery port | Defaults 24701/TCP and 24700/UDP. Both instances on one machine need different values. |
-| LAN key | Shared secret. When set, only peers that know it can connect and fetch files, and discovery status reports are signed. |
 | Status | Automatic (default, Idle after 5 minutes without input), Active, Idle or Busy. Writes the same setting as the header dot and clears a status picked there; saved across restarts. |
 | Manual peers | Addresses to probe when broadcast is blocked. An optional port after the address (`192.168.1.18:24700`) is that peer's discovery (UDP) port, not its hub port; normally leave it out. If you give a peer its message port by mistake, Settings shows a hint under the box and still saves the entry as typed. |
 | Show message popups / minimize to tray | Desktop behaviour. |
@@ -221,6 +224,12 @@ sending the offer without it.
 | Cancel unanswered file offers after | 1 hour, 24 hours (default), 7 days or no limit. Applies to new offers at once without a restart. The receiver counts the lifetime from when it receives the offer. |
 | Start at login | Off by default. Adds a per-user login entry (Windows Run key, macOS LaunchAgent, Linux autostart) and starts the app with `--background`: in the tray when the tray is on, otherwise minimized. No administrator rights. The checkbox shows the real OS state each time Settings opens, including an entry turned off in Task Manager's Startup tab on Windows: show it as off and turn it on only when you tick the box here. On macOS the app must first be moved to the Applications folder. |
 | Check for updates automatically | At most one GitHub request per day; the app only links to the release page. |
+
+### Security
+
+| Setting | What it does |
+| --- | --- |
+| LAN key | Shared secret. When set, only peers that know it can connect and fetch files, and discovery status reports are signed. |
 
 ## Single instance
 

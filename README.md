@@ -105,7 +105,7 @@ yourself are kept.
 ## Before you use it
 
 - **No encryption in transit.** Messages and files travel as plain HTTP/WebSocket on your LAN. Use
-  it only on a network you trust; set a **LAN key** in Settings so only machines that know it can
+  it only on a network you trust; set a **LAN key** in Settings → Security so only machines that know it can
   talk to this one.
 - Ports: 24700/UDP for discovery and 24701/TCP for messages and files; both can be changed in Settings. See
   [docs/network-and-security.md](docs/network-and-security.md).

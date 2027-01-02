@@ -32,6 +32,12 @@ public class SettingsScrollTests
         Assert.True(fieldsRight < barLeft, $"fields end at {fieldsRight}, scroll bar starts at {barLeft}");
         Assert.True(barLeft + bar.Bounds.Width <= window.ClientSize.Width + 0.5,
             $"scroll bar ends at {barLeft + bar.Bounds.Width}, window is {window.ClientSize.Width} wide");
+
+        // The tab control cuts off everything outside it.
+        var tabs = window.FindControl<TabControl>("SettingsTabs")!;
+        var tabsRight = tabs.TranslatePoint(new Point(tabs.Bounds.Width, 0), window)!.Value.X;
+        Assert.True(barLeft + bar.Bounds.Width <= tabsRight + 0.5,
+            $"scroll bar ends at {barLeft + bar.Bounds.Width}, the tabs at {tabsRight}");
         window.Close();
     }
 }

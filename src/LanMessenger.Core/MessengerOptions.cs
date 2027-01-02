@@ -49,6 +49,9 @@ public sealed class MessengerOptions
     /// <summary>How long a file download may receive no data before it fails with "Sender did not respond".</summary>
     public TimeSpan TransferStallTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>How often a running download reports its progress; tests need a report at the first bytes.</summary>
+    public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromMilliseconds(200);
+
     /// <summary>How long the farewell broadcast may take while quitting; quitting must not hang.</summary>
     public TimeSpan ByeTimeout { get; set; } = TimeSpan.FromSeconds(1);
 

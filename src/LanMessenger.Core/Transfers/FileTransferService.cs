@@ -1238,7 +1238,7 @@ public sealed class FileTransferService : IAsyncDisposable
                     await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
                     stallTimer.Change(_options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
-                    if (_options.TimeProvider.GetUtcNow() - lastReport > TimeSpan.FromMilliseconds(200))
+                    if (_options.TimeProvider.GetUtcNow() - lastReport > _options.ProgressInterval)
                     {
                         lastReport = _options.TimeProvider.GetUtcNow();
                         Report(offer, entry.RelativePath, alreadyReceived + offset + received, "downloading");

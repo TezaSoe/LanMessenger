@@ -27,6 +27,11 @@ public partial class SettingsWindow : Window
             if (!_viewModel.PortsChanged)
                 Close();
         }
+        else
+        {
+            // Everything that can be refused is on this tab.
+            SettingsTabs.SelectedItem = GeneralTab;
+        }
     }
 
     private void OnCancelClick(object? sender, RoutedEventArgs e) => Close();
