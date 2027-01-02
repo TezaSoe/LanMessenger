@@ -5,16 +5,21 @@ namespace LanMessenger.Core.Presence;
 
 /// <summary>
 /// Idle time from the operating system: GetLastInputInfo on Windows,
-/// CGEventSourceSecondsSinceLastEventType on macOS, and not available elsewhere (Linux stays Active).
+/// CGEventSourceSecondsSinceLastEventType on macOS, and the GNOME desktop on Linux. Other Linux desktops
+/// stay Active.
 /// </summary>
 public sealed partial class SystemIdleTimeSource : IIdleTimeSource
 {
+    private readonly GnomeIdleTime _gnome = new(TimeProvider.System);
+
     public double? GetSecondsSinceLastInput()
     {
         if (OperatingSystem.IsWindows())
             return GetWindowsSecondsSinceLastInput();
         if (OperatingSystem.IsMacOS())
             return GetMacSecondsSinceLastInput();
+        if (OperatingSystem.IsLinux())
+            return _gnome.GetSeconds();
         return null;
     }
 

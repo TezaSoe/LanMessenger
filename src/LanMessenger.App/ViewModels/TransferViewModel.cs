@@ -127,6 +127,16 @@ public partial class TransferViewModel : ObservableObject
 
     public bool CanShowInFolder => IsIncoming && State == "completed" && SavedPathExists;
     public bool SavedFileMissing => IsIncoming && State == "completed" && HasSavedPath && !SavedPathExists;
+
+    /// <summary>Looks again whether the received file is still there; nothing reports a deleted file.</summary>
+    public void RefreshSavedFile()
+    {
+        if (!IsIncoming || State != "completed" || !HasSavedPath)
+            return;
+        OnPropertyChanged(nameof(CanShowInFolder));
+        OnPropertyChanged(nameof(SavedFileMissing));
+    }
+
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)BytesTransferred / TotalBytes * 100, 0, 100);
     public bool IsOfferPending => IsIncoming && State == "offered";
     public bool CanCancel => IsIncoming && State is "connecting" or "downloading" or "accepted";
@@ -171,6 +181,7 @@ public partial class TransferViewModel : ObservableObject
     {
         if (HasSavedPath)
             _launcher.ShowInFolder(SavedPath!);
+        RefreshSavedFile();
     }
 
     [RelayCommand]

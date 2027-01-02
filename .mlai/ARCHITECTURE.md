@@ -119,6 +119,15 @@
 - `MessengerOptions.HubPortWait` (15 seconds in the app, zero by default) lets a starting app wait for the
   port that the other account is closing. The first attempt is the normal start.
 
+## Windows, tray and idle time per system
+- Linux: `App.ShowWindow` uses `LinuxWindowActivator` for a window that is minimized or covered. Avalonia sends
+  the time of the last key press with an activation request, not that of a mouse click, and GNOME refuses old times
+  with an "is ready" notification. Do not set `WindowState` or call `Activate()` before it: that sends the old time.
+- macOS: Avalonia raises no `TrayIcon.Clicked`. `MenuDoubleClick` takes a menu that closes within 600 ms without a
+  chosen item for a double-click.
+- `GnomeIdleTime` asks `org.gnome.Mutter.IdleMonitor` through GLib, so no D-Bus package is needed. Keep
+  `exit_on_close` off: GLib ends the process otherwise when the session bus closes.
+
 ## Search panel and About window
 - `MainViewModel.SearchPanel.cs` holds the folded state (`AppSettings.ShowSearchPanel`, folded by default, one for all peers)
   and the mark on the folded arrow.

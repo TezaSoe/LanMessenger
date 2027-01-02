@@ -22,6 +22,10 @@ All notable changes to LAN Messenger are documented here. The format follows
   goes online by itself. Messages to you wait until then, and a running file transfer stops and can go on
   with **Resume**. Locking the screen changes nothing. Both accounts need this version.
 
+- **Linux:** the Automatic status turns to Idle after 5 minutes without input, as on Windows and macOS. This
+  needs the GNOME desktop; on another one it stays Active.
+- **macOS:** a double-click on the menu bar icon shows the window. One click opens the menu, as before.
+
 ### Changed
 
 - **About** is as high as its text: the link to GitHub is visible at once, also after "Check now". It
@@ -41,10 +45,14 @@ All notable changes to LAN Messenger are documented here. The format follows
 
 ### Fixed
 
+- **Linux:** **Open** in the new-message window did nothing while the main window was minimized or behind
+  another one; GNOME only said that LAN Messenger is ready. Now the window comes to the front.
 - A file offer could say "Not delivered" although the peer received it, when two things used a new
   connection to the same peer at the same moment.
 - A peer that does not answer no longer holds up messages to other peers while a connection to it is tried.
 - An offer that fails because the connection closed now says so instead of "A task was canceled."
+- A received file that was deleted or moved while its conversation was open still offered **Show in folder**.
+  The card now says "File not found" when you come back to the window.
 - When the window gets lower while the newest message is on screen, the message stays there.
 - A search within dates no longer misses hits when there are more than 200 newer ones.
 - **Clear** beside From/To now ends the date range also when no peer is selected.

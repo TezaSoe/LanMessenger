@@ -480,12 +480,18 @@ public partial class App : Application
     private static void ShowWindow(MainWindow window, ILogger? logger = null)
     {
         logger?.LogInformation("Show: requested; visible={Visible}, state={State}.", window.IsVisible, window.WindowState);
-        if (!window.IsVisible || window.WindowState == WindowState.Minimized)
+        // On Linux first, while minimized too: setting WindowState there sends a request that the desktop
+        // can refuse with a notification.
+        var activated = window.IsVisible && LinuxWindowActivator.TryActivate(window);
+        if (!activated)
         {
-            window.Show();
-            window.WindowState = WindowState.Normal;
+            if (!window.IsVisible || window.WindowState == WindowState.Minimized)
+            {
+                window.Show();
+                window.WindowState = WindowState.Normal;
+            }
+            window.Activate();
         }
-        window.Activate();
         logger?.LogInformation("Show: done; visible={Visible}, state={State}, active={Active}.",
             window.IsVisible, window.WindowState, window.IsActive);
     }
@@ -523,6 +529,9 @@ public partial class App : Application
             menu.Items.Add(show);
             menu.Items.Add(new NativeMenuItemSeparator());
             menu.Items.Add(exit);
+            // The other systems report a click on the icon themselves (Clicked below).
+            if (OperatingSystem.IsMacOS())
+                MenuDoubleClick.Attach(menu, () => ShowWindow(window, _activationLogger));
 
             _tray = new TrayIcon
             {
