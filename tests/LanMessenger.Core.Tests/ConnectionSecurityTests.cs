@@ -274,7 +274,7 @@ public class ConnectionSecurityTests
         await alice.DisposeAsync();
         await bob.DisposeAsync();
 
-        var logs = string.Concat(Directory.GetFiles(cluster.Root, "*.log", SearchOption.AllDirectories).Select(File.ReadAllText));
+        var logs = string.Concat(Directory.GetFiles(cluster.Root, "*.log", SearchOption.AllDirectories).Select(ReadOpenFile));
         Assert.Contains("Refused connection", logs);
         Assert.DoesNotContain(lanKey, logs);
         Assert.DoesNotContain("wrong-key-4712", logs);
@@ -332,6 +332,13 @@ public class ConnectionSecurityTests
     {
         var path = Path.Combine(node.Options.DataDirectory, PeerKeyStore.FileName);
         return File.Exists(path) ? File.ReadAllText(path) : "";
+    }
+
+    /// <summary>The log writer keeps its file open until the process ends; File.ReadAllText refuses that on Windows.</summary>
+    private static string ReadOpenFile(string path)
+    {
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        return reader.ReadToEnd();
     }
 
     /// <summary>The stolen key file, opened in another folder.</summary>
