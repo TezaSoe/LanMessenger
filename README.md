@@ -69,6 +69,12 @@ The first launch asks for your display name; everything else has a working defau
 must be on the same subnet for discovery. If broadcast is blocked, add the peer's address by hand in
 *Settings → Manual peers*.
 
+## Upgrading from 1.1.0 to 1.2.0
+
+The two versions see each other, so the computers can be updated one after another. Quit the app completely,
+also from the tray or the menu bar, and replace it with the new one. On a computer with several user accounts,
+quit it in all of them first. Messages, files and settings are kept.
+
 ## Upgrading from 1.0.0 to 1.1.0
 
 **Update all computers at the same time:** 1.1.0 and 1.0.0 do not see each other, because the default
