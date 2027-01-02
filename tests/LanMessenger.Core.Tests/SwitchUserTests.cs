@@ -230,13 +230,16 @@ public class SwitchUserTests
         await using (var file = File.Create(source))
         {
             var block = RandomNumberGenerator.GetBytes(1024 * 1024);
-            for (var i = 0; i < 400; i++)
+            // More than the network buffers hold, so that the rest is still to come while the download is held.
+            for (var i = 0; i < 100; i++)
                 await file.WriteAsync(block);
         }
 
         var offered = TestCluster.WaitForAsync<FileOfferDto>(done => receiver.FileOfferReceived += (_, o) => done(o), 30000);
         var states = new System.Collections.Concurrent.ConcurrentQueue<TransferProgress>();
-        // Loopback is too fast to interrupt, so the first progress report holds the download.
+        // Loopback is too fast to interrupt, so the first progress report holds the download. With the usual
+        // interval a fast computer is finished before there is one.
+        receiver.Options.ProgressInterval = TimeSpan.Zero;
         using var goOn = new ManualResetEventSlim();
         receiver.TransferProgressChanged += (_, p) =>
         {
