@@ -609,6 +609,9 @@ public sealed class FileTransferService : IAsyncDisposable
         incoming.Cancellation.Cancel();
     }
 
+    /// <summary>Shown on both cards when the other app was closed or the network went away.</summary>
+    internal const string ConnectionLostText = "The connection was lost before the file was complete.";
+
     /// <summary>Shown on both cards of a download that a user switch stopped.</summary>
     internal const string PausedText = "Interrupted: the receiving computer was switched to another user.";
 
@@ -1230,8 +1233,19 @@ public sealed class FileTransferService : IAsyncDisposable
                 using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 using var stallTimer = _options.TimeProvider.CreateTimer(_ => stall.Cancel(), null,
                     _options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
-                while ((read = await input.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
+                while (true)
                 {
+                    try
+                    {
+                        read = await input.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
+                    }
+                    catch (IOException ex)
+                    {
+                        // Only the network read: an error while writing (disk full) keeps its own text.
+                        throw new IOException(ConnectionLostText, ex);
+                    }
+                    if (read == 0)
+                        break;
                     await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                     received += read;
                     stallTimer.Change(_options.TransferStallTimeout, Timeout.InfiniteTimeSpan);
@@ -1260,6 +1274,10 @@ public sealed class FileTransferService : IAsyncDisposable
         catch (HttpRequestException ex) when (PeerRefusedException.In(ex) is { } refused)
         {
             throw refused;
+        }
+        catch (HttpRequestException ex) when (ex.InnerException is IOException)
+        {
+            throw new IOException(ConnectionLostText, ex);
         }
         catch (HttpRequestException ex) when (ex.InnerException is TimeoutException || ex.HttpRequestError == HttpRequestError.ConnectionError)
         {

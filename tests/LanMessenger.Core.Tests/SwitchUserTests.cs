@@ -263,6 +263,8 @@ public class SwitchUserTests
         Assert.DoesNotContain(states, p => p.State is "cancelled" or "completed");
         if (receiverLeaves)
             Assert.Equal(FileTransferService.PausedText, states.Last(p => p.State == TransferStates.Failed).Error);
+        else
+            Assert.Equal(FileTransferService.ConnectionLostText, states.Last(p => p.State == TransferStates.Failed).Error);
 
         await alice.ComeBackAsync(default);
         Assert.True(await SeesAsync(receiver, sender));
@@ -275,6 +277,7 @@ public class SwitchUserTests
         Assert.True(await TestCluster.WaitUntilAsync(() => senderStates.Contains("completed"), 20000));
         var saved = states.Last(p => p.State == "completed").LocalPath!;
         Assert.Equal(new FileInfo(source).Length, new FileInfo(saved).Length);
+        Assert.Empty(Directory.GetFiles(receiver.Options.DownloadDirectory, "*.part", SearchOption.AllDirectories));
     }
 
     [Fact]

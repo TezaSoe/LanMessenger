@@ -25,9 +25,14 @@ accounts, update the app for all of them. Messages, files and settings are kept.
 - A file can be downloaded only by the peer it was offered to, even if somebody else knows the access token.
 - Different clocks no longer stop computers that use a LAN key.
 - On macOS and Linux other users of the computer can no longer read the data folder.
-
+- When the other app is closed or the network goes away during a file transfer, both cards say that the
+  connection was lost instead of showing a technical error.
 - **Settings** has two tabs, General and Security. The shared LAN key is now under Security; everything else
   is under General. Save, Cancel and the message after saving are below both.
+
+### Fixed
+
+- The reason why a message failed is still there after another conversation was opened.
 
 ## [1.2.0] - 2027-01-02
 

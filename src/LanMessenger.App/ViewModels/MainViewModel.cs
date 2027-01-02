@@ -22,6 +22,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly IFileLauncher _launcher;
     private readonly Dictionary<string, PeerViewModel> _peerIndex = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, MessageViewModel> _messageIndex = new();
+    /// <summary>Why messages failed, also in conversations that are not open. The database keeps only the state.</summary>
+    private readonly Dictionary<Guid, string> _messageFailures = new();
     private readonly Dictionary<Guid, TransferViewModel> _transferIndex = new();
     private readonly Microsoft.Extensions.Logging.ILogger? _logger;
     private readonly TimeProvider _clock;
@@ -574,10 +576,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnMessageStateChanged(object? sender, MessageStateChanged change) => OnUi(() =>
     {
+        if (change is { State: MessageState.Failed, Reason: { } reason })
+            _messageFailures[change.MessageId] = reason;
+        else
+            _messageFailures.Remove(change.MessageId);
         if (_messageIndex.TryGetValue(change.MessageId, out var message))
         {
             message.State = change.State;
-            message.Failure = change.State == MessageState.Failed ? change.Reason : null;
+            message.Failure = _messageFailures.GetValueOrDefault(change.MessageId);
             if (message.Failure is not null)
                 StatusText = message.Failure;
             if (change.State == MessageState.Read && _peerIndex.TryGetValue(change.PeerNodeId, out var peer))
@@ -945,6 +951,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         var vm = new MessageViewModel(message, _chat, _nicknames, CurrentName);
+        if (vm.IsFailed)
+            vm.Failure = _messageFailures.GetValueOrDefault(message.Id);
         _messageIndex[message.Id] = vm;
         Messages.Add(vm);
         InsertIntoTimeline(vm, message.TimestampUtc);

@@ -59,6 +59,16 @@ internal sealed class StubChatService : IChatService
     public Task<IReadOnlyList<HistoryPeer>> GetHistoryPeersAsync(CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<HistoryPeer>>(HistoryPeers);
 
+    /// <summary>The state of a saved message changes, as after an attempt to send it.</summary>
+    public void ChangeState(ChatMessage message, MessageState state, string? reason = null)
+    {
+        _history[_history.FindIndex(m => m.Id == message.Id)] = message with { State = state };
+        MessageStateChanged?.Invoke(this, new MessageStateChanged
+        {
+            MessageId = message.Id, PeerNodeId = message.PeerNodeId, State = state, Reason = reason
+        });
+    }
+
     public void OfferIncoming(FileOfferDto offer) => FileOfferReceived?.Invoke(this, offer);
 
     public void ReportTransfer(TransferProgress progress) => TransferProgressChanged?.Invoke(this, progress);
