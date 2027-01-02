@@ -1693,12 +1693,38 @@ public sealed class FileTransferService : IAsyncDisposable
             // A cancel is final: drop the live offer too, so a late Decline/Accept finds nothing and
             // can never overwrite the card with "declined".
             _incoming.TryRemove(args.TransferId, out _);
+            _ = DeletePartialsAsync(incoming);
             return;
         }
 
         // No live offer: the receiver already declined it, and the sender's cancel won the race.
         // Rewrite the saved row and the card so both read "Cancelled by the sender" as well.
         _ = ApplyLateSenderCancelAsync(args.TransferId, args.FromNodeId);
+    }
+
+    /// <summary>
+    /// Removes the ".part" files of a transfer that nobody can resume any more. Finished files of a
+    /// folder stay. After the receiver's own cancel the partial data is kept: that one can be resumed.
+    /// </summary>
+    private async Task DeletePartialsAsync(IncomingTransfer incoming)
+    {
+        try
+        {
+            // The download holds its file open until it has stopped.
+            if (incoming.Task is { } download)
+                await download.ConfigureAwait(false);
+            var targets = incoming.Files.Values.Where(f => !f.IsCompleted).Select(f => f.LocalPath).ToList();
+            // Not touched since a restart: where it was saved is only in the database.
+            if (incoming.Files.Count == 0 && _store is not null &&
+                await _store.GetAsync(incoming.Offer.TransferId, CancellationToken.None).ConfigureAwait(false) is { } stored)
+                targets.AddRange(stored.Files.Where(f => !f.IsCompleted).Select(f => f.LocalPath));
+            foreach (var target in targets.OfType<string>())
+                TryDeletePartial(target);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not remove the partial files of {TransferId}", incoming.Offer.TransferId);
+        }
     }
 
     private Task ApplyLateSenderCancelAsync(Guid transferId, string fromNodeId) =>

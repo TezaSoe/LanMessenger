@@ -33,6 +33,8 @@ accounts, update the app for all of them. Messages, files and settings are kept.
 ### Fixed
 
 - The reason why a message failed is still there after another conversation was opened.
+- When the sender cancels a file transfer, the unfinished `.part` file is removed from the receiver's computer.
+  After the receiver's own cancel it stays, because **Resume** continues with it.
 
 ## [1.2.0] - 2027-01-02
 
