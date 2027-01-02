@@ -61,6 +61,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _chat.TransferProgressChanged += OnTransferProgressChanged;
         _chat.PeerTypingChanged += OnPeerTyping;
         _chat.SelfStatusChanged += (_, _) => OnUi(RefreshSelfStatus);
+        _chat.ConnectionNotice += (_, text) => OnUi(() => StatusText = text);
         NewMessages.OpenRequested += (_, nodeId) => OpenConversation(nodeId);
 
         // The timeline, not Messages: a message enters Messages first, while the timeline is still

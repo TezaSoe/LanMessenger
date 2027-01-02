@@ -22,7 +22,7 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
     private readonly ILogger<UdpDiscoveryService> _logger;
 
     private readonly SemaphoreSlim _sendLock = new(1, 1);
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource _cts = new();
     private Socket? _socket;
     private Task? _receiveLoop;
     private Task? _heartbeatLoop;
@@ -62,9 +62,23 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
     public Task StartAsync(CancellationToken ct = default)
     {
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        socket.EnableBroadcast = true;
-        socket.Bind(new IPEndPoint(IPAddress.Any, _options.DiscoveryPort));
+        try
+        {
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+            socket.EnableBroadcast = true;
+            socket.Bind(new IPEndPoint(IPAddress.Any, _options.DiscoveryPort));
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+        if (_cts.IsCancellationRequested)
+        {
+            // Started again after a pause.
+            _cts.Dispose();
+            _cts = new CancellationTokenSource();
+        }
         _socket = socket;
         // Enumerated once, at startup: quitting must not touch the network stack to build a packet.
         _localAddresses = NetworkAddresses.LocalIPv4();
@@ -82,15 +96,25 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
         var socket = _socket;
         if (socket is null || Interlocked.Exchange(ref _stopped, 1) == 1)
             return;
+        await CloseAsync(socket, "Shutdown").ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// Leaves the network like <see cref="StopAsync"/>, farewell included, but <see cref="StartAsync"/>
+    /// may follow. Not safe against a concurrent start: MessengerNode calls both from one loop.
+    /// </summary>
+    public Task PauseAsync() => _socket is { } socket ? CloseAsync(socket, "Session") : Task.CompletedTask;
+
+    private async Task CloseAsync(Socket socket, string reason)
+    {
         // Order matters for a clean quit: timers first (no heartbeat after the farewell), then a
         // short burst of BYEs on every broadcast address (a single UDP datagram is best-effort: one
         // lost packet used to leave peers showing us online until the heartbeat expiry), then the
         // socket and loops. The whole farewell is bounded so exit is never noticeably delayed.
-        _logger.LogInformation("Shutdown: discovery stopping; cancelling heartbeat and expiry timers");
+        _logger.LogInformation("{Reason}: discovery stopping; cancelling heartbeat and expiry timers", reason);
         await _cts.CancelAsync().ConfigureAwait(false);
 
-        _logger.LogInformation("Shutdown: sending BYE burst ({Count}, {Timeout} total)", ByeBurstCount, _options.ByeTimeout);
+        _logger.LogInformation("{Reason}: sending BYE burst ({Count}, {Timeout} total)", reason, ByeBurstCount, _options.ByeTimeout);
         var bye = CreateAnnouncement("bye");
         using (var byeCts = new CancellationTokenSource(_options.ByeTimeout))
         {
@@ -101,24 +125,24 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
                     if (byeCts.Token.IsCancellationRequested)
                         break;
                     await SendAnnouncementAsync(bye, null, byeCts.Token).ConfigureAwait(false);
-                    _logger.LogInformation("Shutdown: BYE {Attempt}/{Count} sent", attempt, ByeBurstCount);
+                    _logger.LogInformation("{Reason}: BYE {Attempt}/{Count} sent", reason, attempt, ByeBurstCount);
                     if (attempt < ByeBurstCount)
                         await Task.Delay(ByeBurstGap, byeCts.Token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
             {
-                _logger.LogWarning("Shutdown: BYE burst stopped early (timeout {Timeout})", _options.ByeTimeout);
+                _logger.LogWarning("{Reason}: BYE burst stopped early (timeout {Timeout})", reason, _options.ByeTimeout);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Shutdown: BYE could not be sent");
+                _logger.LogWarning(ex, "{Reason}: BYE could not be sent", reason);
             }
         }
 
         _socket = null;
         socket.Close();
-        _logger.LogInformation("Shutdown: discovery socket closed");
+        _logger.LogInformation("{Reason}: discovery socket closed", reason);
         foreach (var loop in new[] { _receiveLoop, _heartbeatLoop, _expiryLoop })
         {
             if (loop is null)
@@ -129,7 +153,7 @@ public sealed class UdpDiscoveryService : IAsyncDisposable
             catch (SocketException) { }
         }
         _peers.Expire(DateTimeOffset.MaxValue);
-        _logger.LogInformation("Shutdown: discovery stopped");
+        _logger.LogInformation("{Reason}: discovery stopped", reason);
     }
 
     public Task SendAsync(string type, IEnumerable<IPEndPoint>? unicast, CancellationToken ct) =>

@@ -6,6 +6,7 @@ using Avalonia.Styling;
 using Microsoft.Extensions.Logging;
 using LanMessenger.App.Services;
 using LanMessenger.Core.Presence;
+using LanMessenger.Core.Session;
 using LanMessenger.App.ViewModels;
 using LanMessenger.App.Views;
 using LanMessenger.Core;
@@ -90,6 +91,9 @@ public partial class App : Application
                 MinimizeToTray = settings.MinimizeToTray,
                 PresenceMode = settings.PresenceMode,
                 IdleTimeSource = new SystemIdleTimeSource(),
+                SessionSource = new SystemSessionSource(),
+                // After a user switch the app of the other account needs a few seconds to close the port.
+                HubPortWait = TimeSpan.FromSeconds(15),
                 OfferLifetime = settings.OfferLifetimeHours <= 0
                     ? Timeout.InfiniteTimeSpan
                     : TimeSpan.FromHours(settings.OfferLifetimeHours),

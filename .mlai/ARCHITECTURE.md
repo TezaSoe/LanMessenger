@@ -105,6 +105,20 @@
 - `MainViewModel.Typing.cs` decides when to send (text really changed, exactly one recipient, at most
   every 3 seconds) and hides a peer's line after 5 seconds without a new notice.
 
+## Switch user (Core/Session, Core/Hosting/MessengerNode.Session.cs)
+- `SystemSessionSource` reads who is in front: the session list on Windows, the console user on macOS,
+  `libsystemd` (sd-login) on Linux. `OtherUser` takes the node offline; `Own` and `Unknown` bring it back;
+  `Nobody` (sign-in screen, closed Remote Desktop window) keeps the state as it is. Every failure is
+  `Unknown`, so the app never goes offline by mistake. A locked screen is `Own`.
+- One loop (`SessionLoopAsync`, every 2 seconds) calls `GoAwayAsync` and `ComeBackAsync`; nothing else may.
+  A failed return is simply tried again at the next check, and after 5 failures `ConnectionNotice` tells the user.
+- Going away: pause downloads (`failed` + Resume), BYE and close discovery, stop the web host. The services
+  stay in memory. A `WebApplication` starts only once, so coming back builds a new host around the same
+  service instances. `_app` stays the owner of the services until the node is disposed; `_hubHost` is the
+  host that listens.
+- `MessengerOptions.HubPortWait` (15 seconds in the app, zero by default) lets a starting app wait for the
+  port that the other account is closing. The first attempt is the normal start.
+
 ## Search panel and About window
 - `MainViewModel.SearchPanel.cs` holds the folded state (`AppSettings.ShowSearchPanel`, folded by default, one for all peers)
   and the mark on the folded arrow.

@@ -17,6 +17,10 @@ All notable changes to LAN Messenger are documented here. The format follows
   for all peers and is kept after a restart. While a search or a date range is active, the folded arrow
   says so.
 - An empty result of a search or date range says "No messages match the filter."
+- **Switch user** — two user accounts on one computer can both keep the app open, on Windows, macOS and
+  Linux. While the other user is in front, yours is offline and its ports are free; when you are back it
+  goes online by itself. Messages to you wait until then, and a running file transfer stops and can go on
+  with **Resume**. Locking the screen changes nothing. Both accounts need this version.
 
 ### Changed
 

@@ -108,6 +108,8 @@ internal sealed class StubChatService : IChatService
     public bool IsTransferHeld(Guid transferId) => false;
 
     public event EventHandler<LanMessenger.Core.Messaging.PeerTyping>? PeerTypingChanged;
+    public event EventHandler<string>? ConnectionNotice;
+    public void RaiseConnectionNotice(string text) => ConnectionNotice?.Invoke(this, text);
 
     /// <summary>"node-a:on" / "node-a:off" in the order the notices went out.</summary>
     public List<string> TypingSent { get; } = [];
