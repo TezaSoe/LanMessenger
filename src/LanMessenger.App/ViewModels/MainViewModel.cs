@@ -93,8 +93,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void SetWindowActive(bool active)
     {
         IsWindowActive = active;
-        if (active)
-            MarkConversationRead();
+        if (!active)
+            return;
+        MarkConversationRead();
+        // The user may have deleted or moved a received file in the file manager.
+        foreach (var transfer in Timeline.OfType<TransferViewModel>())
+            transfer.RefreshSavedFile();
     }
 
     /// <summary>Sends the read receipt for the open conversation, but only while it is really being read.</summary>

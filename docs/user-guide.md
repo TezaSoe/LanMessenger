@@ -90,7 +90,7 @@ Your own status is the coloured dot beside your name at the top left: green **Ac
 **Idle**, red **Busy**. Click it to pick **Automatic**, **Active**, **Idle** or **Busy**; the peer
 list and the open conversation header show the same dot for each peer. **Automatic** is Active and
 switches to Idle after 5 minutes without keyboard or mouse input on the computer, returning to
-Active within a few seconds of new input (where the OS does not report idle time it stays Active).
+Active within a few seconds of new input (on a Linux desktop other than GNOME it stays Active).
 A manually picked status is never overridden by the idle timer. The choice in **Settings → Status**
 stores the same setting, clears a status picked in the header, and survives a restart.
 

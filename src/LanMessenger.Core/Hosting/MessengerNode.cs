@@ -383,7 +383,7 @@ public sealed partial class MessengerNode : IAsyncDisposable, IChatService
                 ? Presence.PresenceStatus.Idle
                 : Presence.PresenceStatus.Active;
             // Automatic: Active, and Idle after the configured time without input. Where the idle
-            // time is not available (Linux, or an OS error) the node stays Active. A manual status
+            // time is not available (Linux without GNOME, or an OS error) the node stays Active. A manual status
             // never reaches this branch, so it is never overridden.
             var status = _presenceOverride ?? automatic;
 
