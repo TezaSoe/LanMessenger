@@ -4,6 +4,13 @@ All notable changes to LAN Messenger are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Settings** has two tabs, General and Security. The shared LAN key is now under Security; everything else
+  is under General. Save, Cancel and the message after saving are below both.
+
 ## [1.2.0] - 2027-01-02
 
 Version 1.2.0 and version 1.1.0 see each other, so the computers can be updated one after another. On a

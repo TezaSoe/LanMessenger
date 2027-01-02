@@ -7,95 +7,114 @@
         WindowStartupLocation="CenterOwner">
   <DockPanel Margin="20,20,28,20">
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
-                Spacing="8" Margin="0,16,0,0">
+                Spacing="8" Margin="0,12,0,0">
       <Button x:Name="CancelButton" Content="Cancel" Click="OnCancelClick"/>
       <Button x:Name="SaveButton" Content="Save" Classes="primary" Click="OnSaveClick"/>
     </StackPanel>
 
-    <!-- The scroll bar has its own column at the window edge. With auto-hide it would lie on the fields. -->
-    <ScrollViewer x:Name="SettingsScroll" AllowAutoHide="False" Margin="0,0,-24,0">
-      <StackPanel x:Name="SettingsFields" Spacing="14" Margin="0,0,8,0">
-        <TextBlock Text="Identity" FontWeight="Bold"/>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Display name"/>
-          <TextBox Text="{Binding UserName}" PlaceholderText="Your name"/>
-        </StackPanel>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Group"/>
-          <TextBox Text="{Binding GroupName}" PlaceholderText="LanMessenger"/>
-          <TextBlock Text="Only peers in the same group are visible." FontSize="11" Opacity="0.6"/>
-        </StackPanel>
+    <!-- Below the tabs, so that it is seen in both. -->
+    <Border x:Name="StatusCard" DockPanel.Dock="Bottom" IsVisible="{Binding HasStatus}" Classes="card" Margin="0,12,0,0">
+      <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
+    </Border>
 
-        <TextBlock Text="Network" FontWeight="Bold" Margin="0,8,0,0"/>
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-          <StackPanel Grid.Column="0" Spacing="4">
-            <TextBlock Text="Message port"/>
-            <NumericUpDown Value="{Binding HubPort}" Minimum="1" Maximum="65535" Increment="1"/>
+    <TabControl x:Name="SettingsTabs" Padding="0" Margin="0,0,-24,0">
+      <TabControl.Styles>
+        <Style Selector="TabItem">
+          <Setter Property="FontSize" Value="16"/>
+          <Setter Property="MinHeight" Value="36"/>
+        </Style>
+      </TabControl.Styles>
+
+      <TabItem x:Name="GeneralTab" Header="General">
+        <!-- The scroll bar has its own column at the window edge. With auto-hide it would lie on the fields. -->
+        <ScrollViewer x:Name="SettingsScroll" AllowAutoHide="False" Margin="0,12,0,0">
+          <StackPanel x:Name="SettingsFields" Spacing="14" Margin="0,0,8,0">
+            <TextBlock Text="Identity" FontWeight="Bold"/>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Display name"/>
+              <TextBox Text="{Binding UserName}" PlaceholderText="Your name"/>
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Group"/>
+              <TextBox Text="{Binding GroupName}" PlaceholderText="LanMessenger"/>
+              <TextBlock Text="Only peers in the same group are visible." FontSize="11" Opacity="0.6"/>
+            </StackPanel>
+
+            <TextBlock Text="Network" FontWeight="Bold" Margin="0,8,0,0"/>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+              <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="Message port"/>
+                <NumericUpDown Value="{Binding HubPort}" Minimum="1" Maximum="65535" Increment="1"/>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Text="Discovery port"/>
+                <NumericUpDown Value="{Binding DiscoveryPort}" Minimum="1" Maximum="65535" Increment="1"/>
+              </StackPanel>
+            </Grid>
+            <CheckBox Content="Broadcast discovery on the local network" IsChecked="{Binding EnableBroadcast}"/>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Manual peers (one IP or IP:port per line)"/>
+              <TextBox Text="{Binding ManualPeers}" AcceptsReturn="True" Height="64" PlaceholderText="192.168.1.20"/>
+              <TextBlock x:Name="ManualPeerHintText" Text="{Binding ManualPeerHint}"
+                         IsVisible="{Binding HasManualPeerHint}"
+                         TextWrapping="Wrap" FontSize="11" FontStyle="Italic"/>
+            </StackPanel>
+
+            <TextBlock Text="Files" FontWeight="Bold" Margin="0,8,0,0"/>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Download folder"/>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding DownloadDirectory}" PlaceholderText="Default Downloads/LanMessenger"/>
+                <Button Grid.Column="1" Content="Browse…" Click="OnBrowseClick"/>
+              </Grid>
+            </StackPanel>
+
+            <TextBlock Text="Appearance and behaviour" FontWeight="Bold" Margin="0,8,0,0"/>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Theme"/>
+              <ComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="180" HorizontalAlignment="Left"/>
+            </StackPanel>
+            <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
+            <CheckBox x:Name="ShowTypingCheckBox" Content="Show when I'm typing" IsChecked="{Binding ShowTyping}"
+                      ToolTip.Tip="In a conversation with one peer, that peer sees that you are writing, but not the text."/>
+            <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
+            <StackPanel Spacing="4">
+              <TextBlock Text="My status"/>
+              <ComboBox x:Name="PresenceModeBox" ItemsSource="{Binding PresenceModeOptions}"
+                        SelectedItem="{Binding PresenceMode}" Width="180" HorizontalAlignment="Left"/>
+              <TextBlock Text="Automatic shows Active, and Idle after five minutes without typing or moving the mouse."
+                         FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <CheckBox x:Name="StartAtLoginCheckBox" Content="Start LAN Messenger when I sign in"
+                        IsChecked="{Binding StartAtLogin}" IsEnabled="{Binding CanChangeStartup}"/>
+              <TextBlock x:Name="StartupErrorText" Text="{Binding StartupError}"
+                         IsVisible="{Binding HasStartupError}"
+                         TextWrapping="Wrap" FontSize="11"/>
+            </StackPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="Cancel unanswered file offers after"/>
+              <ComboBox x:Name="OfferLifetimeBox" ItemsSource="{Binding OfferLifetimeOptions}"
+                        SelectedItem="{Binding OfferLifetime}" Width="180" HorizontalAlignment="Left"/>
+            </StackPanel>
+            <CheckBox Content="Check for updates automatically (at most once a day)"
+                      IsChecked="{Binding CheckForUpdates}"/>
           </StackPanel>
-          <StackPanel Grid.Column="1" Spacing="4">
-            <TextBlock Text="Discovery port"/>
-            <NumericUpDown Value="{Binding DiscoveryPort}" Minimum="1" Maximum="65535" Increment="1"/>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem x:Name="SecurityTab" Header="Security">
+        <ScrollViewer x:Name="SecurityScroll" AllowAutoHide="False" Margin="0,12,0,0">
+          <StackPanel x:Name="SecurityFields" Spacing="14" Margin="0,0,8,0">
+            <StackPanel Spacing="4">
+              <TextBlock Text="Shared LAN key (optional)"/>
+              <TextBox x:Name="LanKeyBox" Text="{Binding LanKey}" PasswordChar="•" PlaceholderText="Leave empty to run unauthenticated"/>
+              <TextBlock Text="Every peer must use the same key. Changes need a restart."
+                         FontSize="11" Opacity="0.6"/>
+            </StackPanel>
           </StackPanel>
-        </Grid>
-        <CheckBox Content="Broadcast discovery on the local network" IsChecked="{Binding EnableBroadcast}"/>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Manual peers (one IP or IP:port per line)"/>
-          <TextBox Text="{Binding ManualPeers}" AcceptsReturn="True" Height="64" PlaceholderText="192.168.1.20"/>
-          <TextBlock x:Name="ManualPeerHintText" Text="{Binding ManualPeerHint}"
-                     IsVisible="{Binding HasManualPeerHint}"
-                     TextWrapping="Wrap" FontSize="11" FontStyle="Italic"/>
-        </StackPanel>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Shared LAN key (optional)"/>
-          <TextBox Text="{Binding LanKey}" PasswordChar="•" PlaceholderText="Leave empty to run unauthenticated"/>
-          <TextBlock Text="Every peer must use the same key. Changes need a restart."
-                     FontSize="11" Opacity="0.6"/>
-        </StackPanel>
-
-        <TextBlock Text="Files" FontWeight="Bold" Margin="0,8,0,0"/>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Download folder"/>
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox Grid.Column="0" Text="{Binding DownloadDirectory}" PlaceholderText="Default Downloads/LanMessenger"/>
-            <Button Grid.Column="1" Content="Browse…" Click="OnBrowseClick"/>
-          </Grid>
-        </StackPanel>
-
-        <TextBlock Text="Appearance and behaviour" FontWeight="Bold" Margin="0,8,0,0"/>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Theme"/>
-          <ComboBox ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="180" HorizontalAlignment="Left"/>
-        </StackPanel>
-        <CheckBox Content="Show popup for new messages" IsChecked="{Binding ShowMessagePopups}"/>
-        <CheckBox x:Name="ShowTypingCheckBox" Content="Show when I'm typing" IsChecked="{Binding ShowTyping}"
-                  ToolTip.Tip="In a conversation with one peer, that peer sees that you are writing, but not the text."/>
-        <CheckBox Content="Keep running in the tray when the window is closed" IsChecked="{Binding MinimizeToTray}"/>
-        <StackPanel Spacing="4">
-          <TextBlock Text="My status"/>
-          <ComboBox x:Name="PresenceModeBox" ItemsSource="{Binding PresenceModeOptions}"
-                    SelectedItem="{Binding PresenceMode}" Width="180" HorizontalAlignment="Left"/>
-          <TextBlock Text="Automatic shows Active, and Idle after five minutes without typing or moving the mouse."
-                     FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
-        </StackPanel>
-        <StackPanel Spacing="4">
-          <CheckBox x:Name="StartAtLoginCheckBox" Content="Start LAN Messenger when I sign in"
-                    IsChecked="{Binding StartAtLogin}" IsEnabled="{Binding CanChangeStartup}"/>
-          <TextBlock x:Name="StartupErrorText" Text="{Binding StartupError}"
-                     IsVisible="{Binding HasStartupError}"
-                     TextWrapping="Wrap" FontSize="11"/>
-        </StackPanel>
-        <StackPanel Spacing="4">
-          <TextBlock Text="Cancel unanswered file offers after"/>
-          <ComboBox x:Name="OfferLifetimeBox" ItemsSource="{Binding OfferLifetimeOptions}"
-                    SelectedItem="{Binding OfferLifetime}" Width="180" HorizontalAlignment="Left"/>
-        </StackPanel>
-        <CheckBox Content="Check for updates automatically (at most once a day)"
-                  IsChecked="{Binding CheckForUpdates}"/>
-
-        <Border IsVisible="{Binding HasStatus}" Classes="card">
-          <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
-        </Border>
-      </StackPanel>
-    </ScrollViewer>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
   </DockPanel>
 </Window>

@@ -45,7 +45,7 @@ a `2426` in an entry is not a discovery port and is left unchanged.
 
 ## The LAN key
 
-Set the same random string on every machine (Settings → LAN key). With a key set:
+Set the same random string on every machine (Settings → Security → LAN key). With a key set:
 
 - the hub refuses connections without a valid signature (HMAC of node id, port and timestamp);
 - file downloads require the same signature;
