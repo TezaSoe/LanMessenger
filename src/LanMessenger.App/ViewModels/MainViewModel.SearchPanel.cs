@@ -33,6 +33,11 @@ public partial class MainViewModel
 
         public bool Contains(DateTimeOffset time) =>
             Range is not { } range || time >= range.FromUtc && time < range.ToUtcExclusive;
+
+        /// <param name="text">The text of a message; null for a file, which no search finds.</param>
+        /// <param name="time">When it was sent.</param>
+        public bool Shows(string? text, DateTimeOffset time) => Contains(time) &&
+            (Search is null || text is not null && text.Contains(Search, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The filter of each conversation, by node id; one without a filter is not in it.</summary>
@@ -49,6 +54,12 @@ public partial class MainViewModel
 
     /// <summary>The timeline shows the hits of all conversations, not those of the selected one.</summary>
     private bool _showsAllHits;
+
+    /// <summary>
+    /// Per conversation, the messages and files that came or went while its filter hid them. They are kept
+    /// until a filter shows them, so the notice is there again after a visit to another conversation.
+    /// </summary>
+    private readonly Dictionary<string, Dictionary<Guid, (string? Text, DateTimeOffset Time)>> _hiddenItems = [];
 
     /// <summary>Counts the loads of the timeline, so that a slow one never replaces a newer one.</summary>
     private int _timelineLoad;
@@ -192,11 +203,13 @@ public partial class MainViewModel
                 _sharedFilter = null;
             }
         }
-        _filter = _sharedFilter ??
-                  (peer is null ? null : _peerFilters.GetValueOrDefault(peer.NodeId)) ?? TimelineFilter.None;
+        _filter = peer is null ? _sharedFilter ?? TimelineFilter.None : FilterOf(peer.NodeId);
         ShowFilterInputs();
         NotifyFilters();
     }
+
+    private TimelineFilter FilterOf(string nodeId) =>
+        _sharedFilter ?? _peerFilters.GetValueOrDefault(nodeId) ?? TimelineFilter.None;
 
     /// <summary>Without the tick a filter for all goes on in the selected conversation only.</summary>
     partial void OnSearchAllConversationsChanged(bool value)
@@ -217,30 +230,55 @@ public partial class MainViewModel
         RangeShown?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Adds a message that was just sent or received, or counts it when the filter hides it.</summary>
+    /// <summary>A message was sent or received: it joins the timeline, or is noted when its filter hides it.</summary>
     private void AddLiveMessage(ChatMessage message)
     {
-        if (_messageIndex.ContainsKey(message.Id) || _filter.Contains(message.TimestampUtc) &&
-            (_filter.Search is not { } text || message.Text.Contains(text, StringComparison.OrdinalIgnoreCase)))
+        var isCurrent = SelectedPeer?.NodeId == message.PeerNodeId;
+        if (isCurrent && _messageIndex.ContainsKey(message.Id) ||
+            !NoteIfHidden(message.PeerNodeId, message.Id, message.Text, message.TimestampUtc) && isCurrent)
             AddOrUpdateMessage(message);
-        else
-            HiddenNew++;
     }
 
     /// <summary>The same for a file. A search looks at messages only, so it hides every file.</summary>
     private void AddLiveTransfer(TransferViewModel transfer)
     {
-        if (!HasActiveSearch && _filter.Contains(transfer.Timestamp))
+        if (!NoteIfHidden(transfer.PeerNodeId, transfer.TransferId, null, transfer.Timestamp) &&
+            SelectedPeer?.NodeId == transfer.PeerNodeId)
             AddTransferToTimeline(transfer);
-        else
-            HiddenNew++;
+    }
+
+    private bool NoteIfHidden(string nodeId, Guid id, string? text, DateTimeOffset time)
+    {
+        if (FilterOf(nodeId).Shows(text, time))
+            return false;
+        if (!_hiddenItems.TryGetValue(nodeId, out var items))
+            _hiddenItems[nodeId] = items = [];
+        items[id] = (text, time);
+        CountHiddenNew();
+        return true;
+    }
+
+    /// <summary>Updates the notice of the selected conversation and forgets what its filter shows now.</summary>
+    private void CountHiddenNew()
+    {
+        if (SelectedPeer is not { } peer || !_hiddenItems.TryGetValue(peer.NodeId, out var items))
+        {
+            HiddenNew = 0;
+            return;
+        }
+        foreach (var (id, item) in items.ToList())
+            if (_filter.Shows(item.Text, item.Time))
+                items.Remove(id);
+        if (items.Count == 0)
+            _hiddenItems.Remove(peer.NodeId);
+        HiddenNew = items.Count;
     }
 
     /// <summary>The one way to fill the timeline: the selected peer with every filter that is on.</summary>
     private async Task ReloadTimelineAsync()
     {
         var load = ++_timelineLoad;
-        HiddenNew = 0;
+        CountHiddenNew();
         if (_filter.Search is { } text && (_showsAllHits || SelectedPeer is not null))
             await LoadSearchHitsAsync(text, _showsAllHits ? null : SelectedPeer?.NodeId, load);
         else if (SelectedPeer is { } peer)

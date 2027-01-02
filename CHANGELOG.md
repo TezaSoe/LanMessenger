@@ -12,9 +12,10 @@ All notable changes to LAN Messenger are documented here. The format follows
   beside the name in the peer list. Only that somebody writes is sent, never the text, and only in a
   conversation with one recipient. Turn off your own in Settings: **Show when I'm typing**. Both computers
   need this version; with 1.1.0 everything else works as before.
-- **Fold the search away** — the raised arrow button at the right of the conversation title hides the search row and the
-  From/To row, so the messages get the room. The choice counts for all peers and is kept after a restart.
-  While a search or a date range is active, the folded arrow says so.
+- **Fold the search away** — the raised arrow button at the right of the conversation title hides the
+  search row and the From/To row, so the messages get the room. It is folded at first; your choice counts
+  for all peers and is kept after a restart. While a search or a date range is active, the folded arrow
+  says so.
 - An empty result of a search or date range says "No messages match the filter."
 
 ### Changed

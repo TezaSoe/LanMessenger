@@ -303,8 +303,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 foreach (var message in sent)
                 {
                     MarkHistory(message.PeerNodeId, message.PeerName);
-                    if (SelectedPeer is { } peer && message.PeerNodeId == peer.NodeId)
-                        AddLiveMessage(message);
+                    AddLiveMessage(message);
                 }
                 UpdateStatus();
             });
@@ -545,9 +544,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         MarkHistory(message.PeerNodeId, message.PeerName);
         ClearTyping(message.PeerNodeId);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == message.PeerNodeId;
+        AddLiveMessage(message);
         if (isCurrent)
         {
-            AddLiveMessage(message);
             if (IsWindowActive && !FilterHidesNewMessages)
                 MarkConversationRead();
             else if (_peerIndex.TryGetValue(message.PeerNodeId, out var waitingPeer))
@@ -599,8 +598,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             offer.TransferId, offer.FromNodeId, offer.FromNodeId,
             SelectedPeer is { } selected && selected.NodeId == offer.FromNodeId);
         var isCurrent = SelectedPeer is { } peer && peer.NodeId == offer.FromNodeId;
-        if (isCurrent)
-            AddLiveTransfer(transfer);
+        AddLiveTransfer(transfer);
 
         // An offer is unread mail like a message: it badges the sender and joins the popup, unless
         // that conversation is already on screen in the focused window.
@@ -636,8 +634,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _transferIndex[progress.TransferId] = transfer;
             Transfers.Insert(0, transfer);
             HasTransfers = true;
-            if (SelectedPeer is { } current && current.NodeId == transfer.PeerNodeId)
-                AddLiveTransfer(transfer);
+            AddLiveTransfer(transfer);
         }
 
         // A copying download reports every chunk; repainting the card that often makes it crawl and

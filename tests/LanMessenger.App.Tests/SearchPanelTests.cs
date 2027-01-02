@@ -20,6 +20,9 @@ public class SearchPanelTests
 {
     private readonly StubChatService _chat = new();
 
+    /// <summary>Most tests here start with the rows open; a new user starts with them folded.</summary>
+    public SearchPanelTests() => _chat.Settings.ShowSearchPanel = true;
+
     private static void Pump() => Dispatcher.UIThread.RunJobs();
 
     private MainViewModel Create(string name = "Alice")
@@ -56,7 +59,7 @@ public class SearchPanelTests
         var vm = Create();
         var window = Show(vm);
         var panel = window.FindControl<StackPanel>("SearchPanel")!;
-        Assert.True(panel.IsVisible, "open by default");
+        Assert.True(panel.IsVisible);
         Assert.All(new[] { "SearchBox", "RangeFromPicker", "RangeToPicker" },
             name => Assert.Contains(panel, window.FindControl<Control>(name)!.GetVisualAncestors()));
         var listHeight = window.FindControl<ListBox>("MessageList")!.Bounds.Height;
@@ -108,6 +111,18 @@ public class SearchPanelTests
     }
 
     [AvaloniaFact]
+    public void A_new_user_starts_with_the_search_folded()
+    {
+        var vm = new MainViewModel(_chat, new AppSettings());
+        var window = Show(vm);
+
+        Assert.False(window.FindControl<StackPanel>("SearchPanel")!.IsVisible);
+        Assert.True(window.FindControl<Control>("ArrowFolded")!.IsVisible);
+        Assert.True(window.FindControl<Button>("SearchPanelButton")!.IsEffectivelyVisible);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void The_state_is_the_same_for_every_peer_and_at_the_next_start()
     {
         var saved = new List<bool>();
@@ -126,7 +141,7 @@ public class SearchPanelTests
     }
 
     [Fact]
-    public async Task An_older_settings_file_starts_with_the_panel_open_and_the_choice_is_saved()
+    public async Task An_older_settings_file_starts_with_the_panel_folded_and_the_choice_is_saved()
     {
         var folder = Path.Combine(Path.GetTempPath(), "lanmessenger-panel-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -137,13 +152,13 @@ public class SearchPanelTests
                 """{ "SettingsVersion": 2, "UserName": "Ada" }""", ct);
             var store = new JsonSettingsStore(folder);
             var settings = await store.LoadAsync(ct);
-            Assert.True(settings.ShowSearchPanel);
+            Assert.False(settings.ShowSearchPanel);
 
-            settings.ShowSearchPanel = false;
+            settings.ShowSearchPanel = true;
             // The Settings window saves a clone, which must keep the choice.
             await store.SaveAsync(settings.Clone(), ct);
 
-            Assert.False((await store.LoadAsync(ct)).ShowSearchPanel);
+            Assert.True((await store.LoadAsync(ct)).ShowSearchPanel);
         }
         finally
         {
@@ -395,6 +410,45 @@ public class SearchPanelTests
         Assert.False(bar.IsVisible);
         Assert.Equal("", vm.FilterMark);
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task The_notice_is_there_again_after_a_visit_to_another_peer()
+    {
+        var vm = CreateWithFourKinds();
+        vm.SetWindowActive(true);
+        await SearchAsync(vm, "apple");
+        vm.ComposeText = "pear from me";
+        await vm.SendCommand.ExecuteAsync(null);
+        Pump();
+        Assert.Equal(1, vm.HiddenNew);
+
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Pump();
+        Assert.False(vm.HasHiddenNew, "it is about the other conversation");
+
+        // What arrives in the meantime is hidden there too.
+        _chat.Deliver(Message("node-a", "pear while away", 0));
+        _chat.Deliver(Message("node-a", "apple while away", 0));
+        Pump();
+        Assert.False(vm.HasHiddenNew);
+
+        vm.SelectedPeer = Peer(vm, "node-a");
+        Assert.Contains("apple while away", Texts(vm));
+        Assert.Equal(2, vm.HiddenNew);
+
+        // Another search counts only what it hides itself.
+        await SearchAsync(vm, "while away");
+        Pump();
+        Assert.Equal(1, vm.HiddenNew);
+
+        await vm.ShowAllCommand.ExecuteAsync(null);
+        Assert.Contains("pear from me", Texts(vm));
+        Assert.False(vm.HasHiddenNew);
+        vm.SelectedPeer = Peer(vm, "node-b");
+        vm.SelectedPeer = Peer(vm, "node-a");
+        Pump();
+        Assert.False(vm.HasHiddenNew);
     }
 
     [AvaloniaTheory]

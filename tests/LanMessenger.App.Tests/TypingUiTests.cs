@@ -21,7 +21,7 @@ public class TypingUiTests
     /// <summary>Alice and Bob are online and Alice's conversation is open.</summary>
     private MainViewModel Create()
     {
-        var vm = new MainViewModel(_chat, new AppSettings(), clock: _clock);
+        var vm = new MainViewModel(_chat, new AppSettings { ShowSearchPanel = true }, clock: _clock);
         _chat.Join("node-a", "Alice");
         _chat.Join("node-b", "Bob");
         Pump();
