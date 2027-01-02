@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using LanMessenger.Core.Security;
 
 namespace LanMessenger.Core.Instance;
 
@@ -21,6 +22,9 @@ public static class StartupError
                    "running in that account: quit it there.\n\n" +
                    $"Otherwise close that program, or choose a different port in {PortSettingHint} and start LAN Messenger again.";
         }
+
+        if (exception is SecurityDataException)
+            return exception.Message;
 
         return "The messenger could not start.\n\n" + exception.Message +
                "\n\nIf this keeps happening, check that no other program uses the message port in Settings.";

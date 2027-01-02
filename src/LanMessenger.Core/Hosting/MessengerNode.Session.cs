@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using LanMessenger.Core.Hubs;
@@ -202,12 +205,12 @@ public sealed partial class MessengerNode
         CancellationToken ct)
     {
         var builder = WebApplication.CreateSlimBuilder(HostOptions(options));
-        ConfigureHub(builder, options);
+        ConfigureHub(builder, options, services.GetRequiredService<SecureConnector>());
 
         // Given as instances, so disposing this host leaves them alone.
         builder.Services.AddSingleton(services.GetRequiredService<ILoggerFactory>());
         builder.Services.AddSingleton(services.GetRequiredService<NodeIdentity>());
-        builder.Services.AddSingleton(services.GetRequiredService<LanKeyAuthenticator>());
+        builder.Services.AddSingleton(services.GetRequiredService<SecureConnector>());
         builder.Services.AddSingleton(services.GetRequiredService<NodeEvents>());
         builder.Services.AddSingleton(services.GetRequiredService<PeerRegistry>());
         builder.Services.AddSingleton(services.GetRequiredService<FileTransferService>());
@@ -232,15 +235,36 @@ public sealed partial class MessengerNode
         ContentRootPath = options.DataDirectory
     };
 
-    private static void ConfigureHub(WebApplicationBuilder builder, MessengerOptions options)
+    private static void ConfigureHub(WebApplicationBuilder builder, MessengerOptions options, SecureConnector connector)
     {
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenAnyIP(options.HubPort));
+        builder.WebHost.UseKestrelHttpsConfiguration();
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenAnyIP(options.HubPort, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http1;
+            listen.UseHttps(connector.ServerOptions());
+            var log = listen.ApplicationServices.GetRequiredService<ILoggerFactory>().CreateLogger<SecureConnector>();
+            // Inside TLS and before the HTTP parser: a refused connection never becomes a request.
+            listen.Use(next => async connection =>
+            {
+                try
+                {
+                    connection.Features.Set(await connector.AcceptAsync(connection).ConfigureAwait(false));
+                }
+                catch (Exception ex)
+                {
+                    log.LogWarning("Refused connection from {Address}: {Reason}", connection.RemoteEndPoint,
+                        ex is PeerRefusedException refused ? $"{refused.Reason}: {ex.Message}" : ex.Message);
+                    return;
+                }
+                await next(connection).ConfigureAwait(false);
+            });
+        }));
         builder.Services.AddSignalR(hub => hub.MaximumReceiveMessageSize = 4 * 1024 * 1024);
     }
 
     private static void MapHub(WebApplication app, NodeIdentity identity, MessengerOptions options)
     {
-        app.MapHub<MessengerHub>("/hub");
+        app.MapHub<MessengerHub>("/hub", hub => hub.Transports = HttpTransportType.WebSockets);
         app.MapGet("/health", () => Results.Json(new { nodeId = identity.NodeId, name = options.UserName }));
         app.MapGet("/files/{transferId:guid}/{fileId}", async (Guid transferId, string fileId, HttpContext http,
             FileTransferService transfers) => await transfers.ServeFileAsync(http, transferId, fileId));

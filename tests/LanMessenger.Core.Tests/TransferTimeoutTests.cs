@@ -179,10 +179,10 @@ public class TransferTimeoutTests
                 HubPort = 12345,
                 Addresses = ["127.0.0.1"]
             });
-            var auth = new LanKeyAuthenticator(null);
+            var connector = TestPeer.ConnectorFor(identity, Path.Combine(_root, "app"));
             Service = new FileTransferService(Options, identity, peers,
-                new HubConnectionPool(identity, auth, Options, NullLogger<HubConnectionPool>.Instance),
-                auth, Events, NullLogger<FileTransferService>.Instance, transferStore: null, httpHandler: Handler,
+                new HubConnectionPool(connector, Options, NullLogger<HubConnectionPool>.Instance),
+                connector, Events, NullLogger<FileTransferService>.Instance, transferStore: null, httpHandler: Handler,
                 localNetworkHint: localNetworkHint);
         }
 

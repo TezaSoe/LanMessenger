@@ -5,16 +5,37 @@
 | Port | Protocol | Purpose | Configurable |
 | --- | --- | --- | --- |
 | 24700 | UDP (broadcast + unicast reply) | discovery: announce, reply, heartbeat, BYE | Settings → discovery port |
-| 24701 | TCP (HTTP + WebSocket) | SignalR hub: messages, receipts, offers, progress; file downloads | Settings → message port |
+| 24701 | TCP (TLS; HTTP + WebSocket inside) | SignalR hub: messages, receipts, offers, progress; file downloads | Settings → message port |
 
-Incoming file downloads are authenticated with the LAN key (when one is set) and a per-request
-signature with a timestamp; the hub rejects calls the same way. Every offered file carries its own
-random access token, and only the peer the offer belongs to may answer, download or cancel it. The
-tokens, file names and local paths of an offer are saved in the local database so offers survive a
-restart; the token is cleared as soon as the transfer can no longer be downloaded, and a local path
-is never sent to another peer or written to a log. Connections are made to the peer's
-address on the LAN only — the app never routes through a proxy, a relay or the internet (the only
-internet request is the optional GitHub update check in Help → About).
+Every offered file carries its own random access token, and only the peer the offer belongs to may answer,
+download or cancel it. The tokens, file names and local paths of an offer are saved in the local database so
+offers survive a restart; the token is cleared as soon as the transfer can no longer be downloaded, and a
+local path is never sent to another peer or written to a log. Connections are made to the peer's address on
+the LAN only — the app never routes through a proxy, a relay or the internet (the only internet request is
+the optional GitHub update check in Help → About).
+
+## Encryption and identity
+
+Each computer (more exactly: each user account) makes a key pair at its first start, `identity.key` in the data
+folder. On Windows the file is encrypted for the user (DPAPI); on macOS and Linux only the user can read it.
+It never leaves the computer. If the file is deleted, the next start makes a new key, and the other
+computers refuse it as a changed key.
+
+Every connection on the message port, for messages and for each file, goes through these steps before the
+first message or file byte:
+
+1. TLS 1.2 or 1.3 with the keys of both sides. Older versions and weak cipher suites are refused, and there
+   is no unencrypted connection to fall back to.
+2. Both sides name their node id. With a LAN key they also prove that they know it, without sending it. The
+   proof covers both keys as each side sees them, so somebody in the middle, whose key is another one, fails.
+3. The key is compared with the one remembered for that node id in `peer-keys.json`. At the first contact it
+   is remembered. A different key ends the connection, and it stays that way after a restart.
+
+**The first contact is the weak moment without a LAN key:** somebody who is already between the two computers
+at that time is not noticed. Update and start the app for the first time on a network you trust.
+
+Do not delete `peer-keys.json` to get rid of a problem: then every computer is a first contact again. When the
+file is damaged, the app does not start and says so, instead of trusting everybody again in silence.
 
 ## Discovery
 
@@ -47,17 +68,15 @@ a `2426` in an entry is not a discovery port and is left unchanged.
 
 Set the same random string on every machine (Settings → Security → LAN key). With a key set:
 
-- the hub refuses connections without a valid signature (HMAC of node id, port and timestamp);
-- file downloads require the same signature;
-- rejected requests say why in the log, without leaking the key.
+- only computers that know it can connect, for messages and for files;
+- the first contact is protected too, see above;
+- discovery packets are signed, so a computer with another key or without one is not listed;
+- refused connections say why in the log, without leaking the key.
 
-A wrong or missing key shows up as the peer being listed but every message failing.
+The LAN key is shared: it proves that a computer belongs to the group, not which one it is.
 
 ## What is **not** protected
 
-- **There is no encryption in transit.** Messages, file names and file contents travel as plain
-  HTTP/WebSocket bytes. Anyone able to sniff the LAN can read them.
-- The LAN key authenticates, it does not encrypt.
 - A received file is written with a safe name; the app never launches it. Still, treat files from
   people you do not know with the same care as any download.
 - Metadata (display name, host name, OS, version) is broadcast in clear text to the whole subnet.

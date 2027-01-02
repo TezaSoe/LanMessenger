@@ -6,7 +6,7 @@
 
 A serverless messenger for your local network.
 Every node is both a client and a server: peers find each other over UDP broadcast and messages,
-files and folders travel directly between the machines on plain HTTP/WebSocket. No account, no
+files and folders travel directly between the machines over encrypted connections. No account, no
 cloud, no configuration — start it on two machines on the same network and they see each other.
 
 ![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)
@@ -104,9 +104,9 @@ yourself are kept.
 
 ## Before you use it
 
-- **No encryption in transit.** Messages and files travel as plain HTTP/WebSocket on your LAN. Use
-  it only on a network you trust; set a **LAN key** in Settings → Security so only machines that know it can
-  talk to this one.
+- **Encrypted, but not hidden.** Messages and files travel over TLS between the two computers. Names, host names
+  and status are still announced openly on the network, and the messages on your disk are not encrypted. Set a
+  **LAN key** in Settings → Security so only machines that know it can connect.
 - Ports: 24700/UDP for discovery and 24701/TCP for messages and files; both can be changed in Settings. See
   [docs/network-and-security.md](docs/network-and-security.md).
 - The app can only reach peers on the same network. It never routes LAN traffic through a proxy.

@@ -228,12 +228,9 @@ public class TransferTests
         var offer = await offerTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var entry = offer.Files.Single();
 
-        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var sig = Uri.EscapeDataString(a.Authenticator.BuildDownloadSignature(b.Self.NodeId, ts));
-        var url = $"http://127.0.0.1:{a.Options.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
-                  $"?token={Uri.EscapeDataString(entry.AccessToken)}&nodeId={b.Self.NodeId}&ts={ts}&sig={sig}";
-
-        using var http = new HttpClient();
+        var url = $"/files/{offer.TransferId:N}/{entry.FileId}";
+        using var http = TestPeer.ClientOf(b, a);
+        http.DefaultRequestHeaders.Add(FileTransferService.TokenHeader, entry.AccessToken);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(100, 199);
         using var response = await http.SendAsync(request);
@@ -242,8 +239,9 @@ public class TransferTests
         Assert.Equal(100, body.Length);
         Assert.Equal(bytes[100..200], body);
 
-        var badUrl = url.Replace(Uri.EscapeDataString(entry.AccessToken), "wrong-token");
-        using var badResponse = await http.GetAsync(badUrl);
+        http.DefaultRequestHeaders.Remove(FileTransferService.TokenHeader);
+        http.DefaultRequestHeaders.Add(FileTransferService.TokenHeader, "wrong-token");
+        using var badResponse = await http.GetAsync(url);
         Assert.Equal(HttpStatusCode.Forbidden, badResponse.StatusCode);
     }
 
@@ -1462,14 +1460,9 @@ public class TransferTests
 
         File.Delete(source);
 
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var signature = Uri.EscapeDataString(a.Authenticator.BuildDownloadSignature(b.Self.NodeId, timestamp));
-        var url = $"http://127.0.0.1:{a.Options.HubPort}/files/{offer.TransferId}/{entry.FileId}" +
-                  $"?token={Uri.EscapeDataString(entry.AccessToken)}&nodeId={b.Self.NodeId}" +
-                  $"&ts={timestamp}&sig={signature}";
-
-        using var http = new HttpClient();
-        using var response = await http.GetAsync(url);
+        using var http = TestPeer.ClientOf(b, a);
+        http.DefaultRequestHeaders.Add(FileTransferService.TokenHeader, entry.AccessToken);
+        using var response = await http.GetAsync($"/files/{offer.TransferId}/{entry.FileId}");
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -2319,13 +2312,15 @@ public class TransferTests
         await AssertStoredStateAsync(reopened, a.Self.NodeId, offer.TransferId, TransferStates.Offered);
 
         var entry = offer.Files.Single();
-        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var sig = Uri.EscapeDataString(a.Authenticator.BuildDownloadSignature(stranger, ts));
-        // Without the access token the file is not served to anyone, restored offer or not.
-        var url = $"http://127.0.0.1:{a.Options.HubPort}/files/{offer.TransferId:N}/{entry.FileId}" +
-                  $"?token=wrong-token&nodeId={stranger}&ts={ts}&sig={sig}";
-        using var http = new HttpClient();
-        using var response = await http.GetAsync(url);
+        // Even the right access token is of no use to another peer, and the right peer needs the token.
+        using var other = TestPeer.Create(cluster, "Mallory");
+        a.Peers.Upsert(other.Info);
+        using var asOther = other.ClientFor(a);
+        asOther.DefaultRequestHeaders.Add(FileTransferService.TokenHeader, entry.AccessToken);
+        using var refused = await asOther.GetAsync($"/files/{offer.TransferId:N}/{entry.FileId}");
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        using var withoutToken = TestPeer.ClientOf(reopened, a);
+        using var response = await withoutToken.GetAsync($"/files/{offer.TransferId:N}/{entry.FileId}");
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 

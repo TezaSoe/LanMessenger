@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
-using System.Net;
+using System.Net.WebSockets;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using LanMessenger.Core.Models;
@@ -14,8 +15,7 @@ public sealed class HubConnectionPool : IAsyncDisposable
     private readonly ConcurrentDictionary<string, IPeerConnection> _connections = new(StringComparer.Ordinal);
     /// <summary>One gate per peer: a peer that does not answer must not hold up messages to the others.</summary>
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _connectGates = new(StringComparer.Ordinal);
-    private readonly NodeIdentity _identity;
-    private readonly LanKeyAuthenticator _auth;
+    private readonly SecureConnector _connector;
     private readonly MessengerOptions _options;
     private readonly ILogger<HubConnectionPool> _logger;
     private bool _disposed;
@@ -24,13 +24,11 @@ public sealed class HubConnectionPool : IAsyncDisposable
     private const int ConnectAttempts = 2;
 
     public HubConnectionPool(
-        NodeIdentity identity,
-        LanKeyAuthenticator auth,
+        SecureConnector connector,
         MessengerOptions options,
         ILogger<HubConnectionPool> logger)
     {
-        _identity = identity;
-        _auth = auth;
+        _connector = connector;
         _options = options;
         _logger = logger;
     }
@@ -116,6 +114,10 @@ public sealed class HubConnectionPool : IAsyncDisposable
         {
             await connection.StartAsync(linked.Token).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is not PeerRefusedException && PeerRefusedException.In(ex) is { } refused)
+        {
+            throw refused;
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             throw new TimeoutException(
@@ -128,20 +130,31 @@ public sealed class HubConnectionPool : IAsyncDisposable
         if (ConnectFactory is { } factory)
             return factory(peer);
 
-        var address = ChooseAddress(peer);
-        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var sig = Uri.EscapeDataString(_auth.BuildConnectionSignature(_identity.NodeId, ts));
-        var url = $"http://{address}:{peer.HubPort}/hub?nodeId={Uri.EscapeDataString(_identity.NodeId)}&ts={ts}&sig={sig}";
-
         var hub = new HubConnectionBuilder()
-            .WithUrl(url, options => options.HttpMessageHandlerFactory = _ => new SocketsHttpHandler { UseProxy = false })
+            .WithUrl(SecureConnector.UrlFor(peer.NodeId, "/hub"), HttpTransportType.WebSockets, options =>
+            {
+                // One connection and one check: nothing to negotiate when only WebSockets are allowed.
+                options.SkipNegotiation = true;
+                options.WebSocketFactory = async (context, ct) =>
+                {
+                    using var invoker = new HttpMessageInvoker(_connector.CreateHandler(_ => peer));
+                    var socket = new ClientWebSocket();
+                    try
+                    {
+                        await socket.ConnectAsync(context.Uri, invoker, ct).ConfigureAwait(false);
+                        return socket;
+                    }
+                    catch
+                    {
+                        socket.Dispose();
+                        throw;
+                    }
+                };
+            })
             .WithAutomaticReconnect([TimeSpan.Zero, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)])
             .Build();
         return new SignalRPeerConnection(hub);
     }
-
-    private static string ChooseAddress(PeerInfo peer) =>
-        NetworkAddresses.BestPeerAddress(peer.Addresses) ?? peer.PrimaryAddress;
 
     /// <summary>Whether a live connection exists, without opening one.</summary>
     public bool IsConnected(string nodeId) =>

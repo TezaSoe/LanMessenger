@@ -23,7 +23,6 @@ public sealed class MessageService : IAsyncDisposable
     private readonly PeerRegistry _peers;
     private readonly NodeEvents _events;
     private readonly ILogger<MessageService> _logger;
-    private readonly LanKeyAuthenticator _auth;
     private readonly Func<Exception, string?> _localNetworkHint;
     private readonly ConcurrentDictionary<Guid, int> _attempts = new();
     private readonly ConcurrentDictionary<Guid, byte> _inFlight = new();
@@ -33,7 +32,7 @@ public sealed class MessageService : IAsyncDisposable
     private Task? _retryLoop;
 
     public MessageService(NodeIdentity identity, MessengerOptions options, IMessageStore store, HubConnectionPool connections,
-        PeerRegistry peers, NodeEvents events, LanKeyAuthenticator auth, ILogger<MessageService> logger,
+        PeerRegistry peers, NodeEvents events, ILogger<MessageService> logger,
         Func<Exception, string?>? localNetworkHint = null)
     {
         _identity = identity;
@@ -42,7 +41,6 @@ public sealed class MessageService : IAsyncDisposable
         _connections = connections;
         _peers = peers;
         _events = events;
-        _auth = auth;
         _logger = logger;
         _localNetworkHint = localNetworkHint ?? LocalNetworkAccess.HintFor;
 
@@ -203,7 +201,7 @@ public sealed class MessageService : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            var rejection = DescribeRejection(peer, ex);
+            var rejection = DescribeRejection(ex);
             _logger.LogInformation(ex, "Delivery of {MessageId} to {Peer} deferred{Reason}", message.Id, peer.NodeId,
                 rejection is null ? "" : $": {rejection}");
             var attempts = _attempts.AddOrUpdate(message.Id, 1, (_, value) => value + 1);
@@ -230,43 +228,14 @@ public sealed class MessageService : IAsyncDisposable
     }
 
     /// <summary>
-    /// A peer whose signed connection the hub keeps closing because our clocks disagree. Only a
-    /// connection the hub closed right after the handshake counts as a rejection: a timeout or a
-    /// refused socket just means the peer is offline, which the Pending state already says.
+    /// Why the peer cannot be talked to although it is there, for the user. Null for a timeout or a
+    /// refused socket: that just means the peer is offline, which the Pending state already says.
     /// </summary>
-    private string? DescribeRejection(PeerInfo peer, Exception error)
-    {
+    private string? DescribeRejection(Exception error) =>
         // macOS Local Network permission: discovery sees the peer, every connect fails at once with
         // "No route to host". That is a permission block on this machine, not an offline peer.
-        if (_localNetworkHint(error) is { } hint)
-            return hint;
-
-        if (!_auth.Enabled || error is not PeerConnectionClosedException)
-            return null;
-
-        var skew = Math.Abs(peer.ClockSkewSeconds);
-        return skew > LanKeyAuthenticator.ClockSkewToleranceSeconds
-            ? $"Peer rejected: clocks differ by {DescribeSkew(skew)}"
-            : null;
-    }
-
-    private static string DescribeSkew(long seconds)
-    {
-        if (seconds >= 86400)
-        {
-            var days = (seconds + 43200) / 86400;
-            return days == 1 ? "1 day" : $"{days} days";
-        }
-
-        if (seconds >= 3600)
-        {
-            var hours = seconds / 3600;
-            return hours == 1 ? "1 hour" : $"{hours} hours";
-        }
-
-        var minutes = Math.Max(1, seconds / 60);
-        return minutes == 1 ? "1 minute" : $"{minutes} minutes";
-    }
+        _localNetworkHint(error) ??
+        (PeerRefusedException.In(error) is { Reason: not PeerRefusal.Unknown } refused ? refused.Message : null);
 
     private async void OnRemoteMessage(object? sender, MessageEnvelope envelope)
     {
