@@ -277,7 +277,7 @@ public partial class MainWindow : Window
     {
         _viewModel = viewModel;
         viewModel.Timeline.CollectionChanged += OnTimelineChanged;
-        viewModel.RangeCleared += OnRangeCleared;
+        viewModel.RangeShown += OnRangeShown;
     }
 
     /// <summary>
@@ -417,10 +417,10 @@ public partial class MainWindow : Window
         ScrollToEnd();
     }
 
-    private void OnRangeCleared(object? sender, EventArgs e)
+    private void OnRangeShown(object? sender, EventArgs e)
     {
-        RangeFromPicker.SelectedDate = null;
-        RangeToPicker.SelectedDate = null;
+        RangeFromPicker.SelectedDate = _viewModel?.RangeFrom?.LocalDateTime.Date;
+        RangeToPicker.SelectedDate = _viewModel?.RangeTo?.LocalDateTime.Date;
     }
 
     /// <summary>A chosen day filters only with Apply; a message about the old dates is out of date now.</summary>

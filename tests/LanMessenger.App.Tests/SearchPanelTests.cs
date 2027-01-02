@@ -1,7 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LanMessenger.App.ViewModels;
@@ -63,11 +66,44 @@ public class SearchPanelTests
         Pump();
 
         Assert.False(panel.IsVisible);
-        Assert.Equal("▸", vm.SearchPanelGlyph);
+        Assert.True(window.FindControl<Control>("ArrowFolded")!.IsVisible);
+        Assert.False(window.FindControl<Control>("ArrowOpen")!.IsVisible);
         Assert.True(window.FindControl<TextBlock>("ConversationTitleText")!.IsEffectivelyVisible);
         Assert.True(window.FindControl<TextBlock>("TypingLine")!.IsEffectivelyVisible);
+        // Ends the 5-second timer of the real clock, which would outlive this test.
+        _chat.RaiseTyping("node-a", false);
         Assert.True(window.FindControl<ListBox>("MessageList")!.Bounds.Height > listHeight + 60,
             "the conversation should get the room");
+        window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    public void The_arrow_button_is_raised_in_both_themes(string theme)
+    {
+        var window = Show(Create());
+        window.RequestedThemeVariant = theme == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
+        Pump();
+
+        var button = window.FindControl<Button>("SearchPanelButton")!;
+        var face = button.GetVisualDescendants().OfType<ContentPresenter>().First();
+        Assert.IsAssignableFrom<IGradientBrush>(face.Background);
+        Assert.NotNull(face.BorderBrush);
+        Assert.True(face.BoxShadow.Count > 0, "it should have a shadow");
+        Assert.True(button.Bounds.Width >= 38 && button.Bounds.Height >= 28, $"size {button.Bounds}");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public void The_box_for_all_conversations_is_below_the_search_and_the_dates()
+    {
+        var window = Show(Create(), 820);
+
+        var box = BoundsIn(window, "AllConversationsBox");
+        Assert.True(box.Top >= BoundsIn(window, "SearchBox").Bottom);
+        Assert.True(box.Top >= BoundsIn(window, "RangeFromPicker").Bottom);
+        Assert.True(box.Right <= window.ClientSize.Width, $"box {box}");
         window.Close();
     }
 
@@ -278,22 +314,37 @@ public class SearchPanelTests
     }
 
     [AvaloniaFact]
-    public async Task Both_filters_stay_on_for_another_peer_and_back()
+    public async Task Each_conversation_keeps_its_own_filter()
     {
         var vm = CreateWithFourKinds();
+        var window = Show(vm);
         await SearchAsync(vm, "apple");
-        vm.SelectedPeer = Peer(vm, "node-b");
-        Assert.Equal(["apple old node-b", "apple new node-b"], Texts(vm));
-        Assert.Equal("Search active", vm.FilterMark);
-
         await ChooseDayAsync(vm, 5);
+
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Assert.Equal(4, Texts(vm).Length);
+        Assert.Equal("", vm.FilterMark);
+        Assert.Equal("", vm.SearchText);
+        await SearchAsync(vm, "pear");
+        Assert.Equal(["pear old node-b", "pear new node-b"], Texts(vm));
+
         vm.SelectedPeer = Peer(vm, "node-a");
         Assert.Equal(["apple old node-a"], Texts(vm));
         Assert.Equal("Search and date filter active", vm.FilterMark);
+        // The boxes show what is on.
+        Assert.Equal("apple", vm.SearchText);
+        Assert.Equal(DateTime.Today.AddDays(-5),
+            window.FindControl<CalendarDatePicker>("RangeFromPicker")!.SelectedDate);
+
+        await vm.ShowAllCommand.ExecuteAsync(null);
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Pump();
+        Assert.Equal("Search active", vm.FilterMark);
+        window.Close();
     }
 
     [AvaloniaFact]
-    public async Task A_search_in_all_conversations_goes_on_in_the_peer_that_is_opened()
+    public async Task With_all_ticked_the_filter_counts_for_every_conversation()
     {
         var vm = CreateWithFourKinds();
         vm.SearchAllConversations = true;
@@ -301,9 +352,77 @@ public class SearchPanelTests
         Assert.Equal(4, Texts(vm).Length);
 
         vm.SelectedPeer = Peer(vm, "node-b");
-
         Assert.Equal(["apple old node-b", "apple new node-b"], Texts(vm));
-        Assert.False(vm.SearchAllConversations);
+        await ChooseDayAsync(vm, 5);
+        vm.SelectedPeer = Peer(vm, "node-a");
+        Assert.Equal(["apple old node-a"], Texts(vm));
+        Assert.True(vm.SearchAllConversations);
+
+        // Without the tick it goes on here only.
+        vm.SearchAllConversations = false;
+        Assert.Equal(["apple old node-a"], Texts(vm));
+        vm.SelectedPeer = Peer(vm, "node-b");
+        Assert.Equal(4, Texts(vm).Length);
+        Assert.Equal("", vm.FilterMark);
+    }
+
+    [AvaloniaFact]
+    public async Task A_new_message_that_does_not_match_is_announced_and_show_all_shows_it()
+    {
+        var vm = CreateWithFourKinds();
+        var window = Show(vm);
+        vm.SetWindowActive(true);
+        var bar = window.FindControl<Control>("HiddenNewBar")!;
+        await SearchAsync(vm, "apple");
+
+        _chat.Deliver(Message("node-a", "an APPLE that matches", 0));
+        _chat.Deliver(Message("node-b", "pear for the other conversation", 0));
+        Pump();
+        Assert.Contains("an APPLE that matches", Texts(vm));
+        Assert.False(bar.IsVisible);
+
+        _chat.Deliver(Message("node-a", "pear from Alice", 0));
+        vm.ComposeText = "pear from me";
+        await vm.SendCommand.ExecuteAsync(null);
+        Pump();
+        Assert.DoesNotContain("pear from me", Texts(vm));
+        Assert.True(bar.IsVisible);
+        Assert.Equal("2 new messages are hidden by the filter.", vm.HiddenNewText);
+
+        await vm.ShowAllCommand.ExecuteAsync(null);
+        Assert.Contains("pear from me", Texts(vm));
+        Assert.Contains("pear from Alice", Texts(vm));
+        Assert.False(bar.IsVisible);
+        Assert.Equal("", vm.FilterMark);
+        window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Open_shows_the_message_also_in_the_conversation_that_is_already_open(bool search)
+    {
+        for (var i = 0; i < 60; i++)
+            AddMessage("node-a", $"pear {i}", 0);
+        var vm = CreateWithFourKinds();
+        var window = Show(vm);
+        if (search)
+            await SearchAsync(vm, "apple");
+        else
+            await ChooseDayAsync(vm, 5);
+        vm.SetWindowActive(false);
+        _chat.Deliver(Message("node-a", "pear just now", 0));
+        Pump();
+
+        vm.NewMessages.Rows.Single().OpenCommand.Execute(null);
+        window.ShowNewestMessage();
+        Pump();
+
+        Assert.Equal("pear just now", Texts(vm)[^1]);
+        Assert.Contains(window.FindControl<ListBox>("MessageList")!.GetRealizedContainers(),
+            c => c.DataContext is MessageViewModel { Text: "pear just now" });
+        Assert.False(vm.HasHiddenNew);
+        window.Close();
     }
 
     [AvaloniaFact]
@@ -354,7 +473,9 @@ public class SearchPanelTests
     {
         var vm = CreateWithFourKinds();
         vm.SetWindowActive(true);
+        vm.SelectedPeer = Peer(vm, "node-b");
         await SearchAsync(vm, "apple");
+        vm.SelectedPeer = Peer(vm, "node-a");
         _chat.Deliver(Message("node-b", "pear just now", 0));
         Pump();
         _chat.MarkedRead.Clear();
@@ -381,6 +502,7 @@ public class SearchPanelTests
         Assert.Equal("", vm.FilterMark);
         PressApply(window);
         Assert.Equal("Date filter active", vm.FilterMark);
+        vm.SearchAllConversations = true;
         await SearchAsync(vm, "apple");
         _chat.Deliver(Message("node-b", "pear just now", 0));
         Pump();

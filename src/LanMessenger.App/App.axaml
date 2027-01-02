@@ -12,6 +12,48 @@
       <NativeMenuItem Header="Settings…" Gesture="Cmd+OemComma" Click="OnAppMenuSettingsClick"/>
     </NativeMenu>
   </NativeMenu.Menu>
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- A button that stands out from its surface: lit from above, with a shadow below. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <LinearGradientBrush x:Key="RaisedFace" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#FFFFFF"/>
+            <GradientStop Offset="1" Color="#D2D2D2"/>
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RaisedFaceHover" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#FFFFFF"/>
+            <GradientStop Offset="1" Color="#E4E4E4"/>
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RaisedFacePressed" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#C4C4C4"/>
+            <GradientStop Offset="1" Color="#DEDEDE"/>
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RaisedBorder" Color="#8C8C8C"/>
+          <BoxShadows x:Key="RaisedShadow">0 2 4 0 #60000000, inset 0 1 0 0 #FFFFFFFF</BoxShadows>
+          <BoxShadows x:Key="RaisedShadowPressed">inset 0 2 3 0 #50000000</BoxShadows>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <LinearGradientBrush x:Key="RaisedFace" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#6A6A6A"/>
+            <GradientStop Offset="1" Color="#3E3E3E"/>
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RaisedFaceHover" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#7C7C7C"/>
+            <GradientStop Offset="1" Color="#4E4E4E"/>
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RaisedFacePressed" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#303030"/>
+            <GradientStop Offset="1" Color="#464646"/>
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RaisedBorder" Color="#909090"/>
+          <BoxShadows x:Key="RaisedShadow">0 2 4 0 #A0000000, inset 0 1 0 0 #50FFFFFF</BoxShadows>
+          <BoxShadows x:Key="RaisedShadowPressed">inset 0 2 3 0 #90000000</BoxShadows>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Button">
@@ -39,6 +81,21 @@
       <Setter Property="CornerRadius" Value="8"/>
       <Setter Property="Padding" Value="12"/>
       <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundListLowBrush}"/>
+    </Style>
+    <Style Selector="Button.raised /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RaisedFace}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource RaisedBorder}"/>
+      <Setter Property="BoxShadow" Value="{DynamicResource RaisedShadow}"/>
+    </Style>
+    <Style Selector="Button.raised:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RaisedFaceHover}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource RaisedBorder}"/>
+      <Setter Property="BoxShadow" Value="{DynamicResource RaisedShadow}"/>
+    </Style>
+    <Style Selector="Button.raised:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RaisedFacePressed}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource RaisedBorder}"/>
+      <Setter Property="BoxShadow" Value="{DynamicResource RaisedShadowPressed}"/>
     </Style>
   </Application.Styles>
 </Application>

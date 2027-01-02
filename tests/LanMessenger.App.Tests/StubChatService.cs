@@ -73,7 +73,13 @@ internal sealed class StubChatService : IChatService
         CancellationToken ct = default, DateTimeOffset? sentUtc = null)
     {
         SentTo.AddRange(peerNodeIds);
-        return Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        var sent = peerNodeIds.Select(id => new ChatMessage
+        {
+            Id = Guid.NewGuid(), LocalNodeId = Self.NodeId, PeerNodeId = id, PeerName = id, Text = text,
+            TimestampUtc = sentUtc ?? DateTimeOffset.UtcNow, State = MessageState.Delivered
+        }).ToList();
+        _history.AddRange(sent);
+        return Task.FromResult<IReadOnlyList<ChatMessage>>(sent);
     }
 
     public Task<IReadOnlyList<ChatMessage>> GetConversationAsync(string peerNodeId, CancellationToken ct = default) =>

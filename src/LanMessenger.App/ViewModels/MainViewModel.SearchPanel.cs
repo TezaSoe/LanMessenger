@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LanMessenger.Core.Models;
 using Microsoft.Extensions.Logging;
 
 namespace LanMessenger.App.ViewModels;
@@ -9,17 +10,45 @@ public partial class MainViewModel
 {
     /// <summary>One state for all peers; it is saved, so the app starts the way it was left.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SearchPanelGlyph), nameof(SearchPanelTip), nameof(ShowFilterMark))]
+    [NotifyPropertyChangedFor(nameof(SearchPanelTip), nameof(ShowFilterMark))]
     private bool _isSearchPanelOpen;
 
-    /// <summary>
-    /// The text of the search that is on; null means none. Text that is only typed does not count.
-    /// Like the dates it stays on for every conversation until it is cleared, and a message must pass both.
-    /// </summary>
-    private string? _activeSearch;
+    /// <summary>What a conversation is limited to. A message must pass both, the text and the days.</summary>
+    /// <param name="Search">The searched text; null means none. Text that is only typed does not count.</param>
+    /// <param name="From">First local day; null leaves the past open.</param>
+    /// <param name="To">Last local day, inclusive; null leaves the future open.</param>
+    private sealed record TimelineFilter(string? Search, DateTimeOffset? From, DateTimeOffset? To)
+    {
+        public static readonly TimelineFilter None = new(null, null, null);
 
-    /// <summary>The search that is on covers all conversations.</summary>
-    private bool _searchedAll;
+        /// <summary>UTC bounds of the days; null means all history. Computed: "with" would copy a stored one.</summary>
+        public (DateTimeOffset FromUtc, DateTimeOffset ToUtcExclusive)? Range => From is null && To is null
+            ? null
+            : (From is { } from
+                    ? new DateTimeOffset(from.LocalDateTime.Date).ToUniversalTime()
+                    : DateTimeOffset.MinValue,
+                To is { } to
+                    ? new DateTimeOffset(to.LocalDateTime.Date.AddDays(1)).ToUniversalTime()
+                    : DateTimeOffset.MaxValue);
+
+        public bool Contains(DateTimeOffset time) =>
+            Range is not { } range || time >= range.FromUtc && time < range.ToUtcExclusive;
+    }
+
+    /// <summary>The filter of each conversation, by node id; one without a filter is not in it.</summary>
+    private readonly Dictionary<string, TimelineFilter> _peerFilters = [];
+
+    /// <summary>
+    /// The filter for every conversation, set while "for all users' conversations" is ticked; it replaces the ones above.
+    /// Without a selected peer it holds what was asked for until a peer is chosen.
+    /// </summary>
+    private TimelineFilter? _sharedFilter;
+
+    /// <summary>The filter of what is on screen.</summary>
+    private TimelineFilter _filter = TimelineFilter.None;
+
+    /// <summary>The timeline shows the hits of all conversations, not those of the selected one.</summary>
+    private bool _showsAllHits;
 
     /// <summary>Counts the loads of the timeline, so that a slow one never replaces a newer one.</summary>
     private int _timelineLoad;
@@ -31,21 +60,29 @@ public partial class MainViewModel
 
     public bool HasRangeError => RangeError.Length > 0;
 
-    /// <summary>The dates were cleared; the date pickers of the window follow.</summary>
-    public event EventHandler? RangeCleared;
+    /// <summary>RangeFrom and RangeTo were set here, not by the user; the date pickers of the window follow.</summary>
+    public event EventHandler? RangeShown;
 
-    public bool HasActiveSearch => _activeSearch is not null;
+    /// <summary>New messages and files of the open conversation that its filter kept off the screen.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHiddenNew), nameof(HiddenNewText))]
+    private int _hiddenNew;
+
+    public bool HasHiddenNew => HiddenNew > 0;
+
+    public string HiddenNewText => HiddenNew == 1
+        ? "1 new message is hidden by the filter."
+        : $"{HiddenNew} new messages are hidden by the filter.";
+
+    public bool HasActiveSearch => _filter.Search is not null;
 
     /// <summary>A search, or dates that end before now: a new message may be missing in the timeline.</summary>
     private bool FilterHidesNewMessages =>
-        HasActiveSearch || _activeRange is { } range &&
-        (range.ToUtcExclusive <= DateTimeOffset.UtcNow || range.FromUtc > DateTimeOffset.UtcNow);
+        HasActiveSearch || !_filter.Contains(DateTimeOffset.UtcNow);
 
     public string EmptyConversationText => HasActiveSearch || HasActiveRange
         ? "No messages match the filter."
         : "No messages yet. Say hello.";
-
-    public string SearchPanelGlyph => IsSearchPanelOpen ? "▾" : "▸";
 
     public string SearchPanelTip => IsSearchPanelOpen ? "Hide search and dates" : "Show search and dates";
 
@@ -94,9 +131,8 @@ public partial class MainViewModel
             return;
         }
 
-        _activeSearch = SearchText.Trim();
-        _searchedAll = SearchAllConversations || SelectedPeer is null;
-        NotifyFilters();
+        SetFilter(_filter with { Search = SearchText.Trim() });
+        _showsAllHits = _sharedFilter is not null;
         await ReloadTimelineAsync();
     }
 
@@ -104,41 +140,109 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task ClearSearchAsync()
     {
-        ResetSearch();
+        StatusText = "";
+        SearchText = "";
+        SetFilter(_filter with { Search = null });
         await ReloadTimelineAsync();
     }
 
-    private void ResetSearch()
+    /// <summary>Ends the search and the dates, so that the newest messages are visible.</summary>
+    [RelayCommand]
+    private async Task ShowAllAsync()
     {
-        SearchText = "";
         StatusText = "";
-        _activeSearch = null;
-        _searchedAll = false;
+        SetFilter(TimelineFilter.None);
+        ShowFilterInputs();
+        await ReloadTimelineAsync();
+    }
+
+    /// <summary>Sets the filter of the selected conversation or, with "for all users' conversations" ticked, of every one.</summary>
+    private void SetFilter(TimelineFilter filter)
+    {
+        var none = filter == TimelineFilter.None;
+        if (SearchAllConversations || SelectedPeer is null)
+        {
+            _peerFilters.Clear();
+            _sharedFilter = none ? null : filter;
+        }
+        else
+        {
+            _sharedFilter = null;
+            if (none)
+                _peerFilters.Remove(SelectedPeer.NodeId);
+            else
+                _peerFilters[SelectedPeer.NodeId] = filter;
+        }
+        if (filter.Search is null)
+            _showsAllHits = false;
+        _filter = filter;
         NotifyFilters();
     }
 
-    private void ResetRange()
+    /// <summary>Another peer was selected: its own filter applies, or the one for all.</summary>
+    private void ShowFilterOf(PeerViewModel? peer)
     {
-        RangeFrom = null;
-        RangeTo = null;
+        if (peer is not null)
+        {
+            _showsAllHits = false;
+            // Asked for before a peer was chosen, without the tick: it belongs to this one.
+            if (!SearchAllConversations && _sharedFilter is { } asked)
+            {
+                _peerFilters[peer.NodeId] = asked;
+                _sharedFilter = null;
+            }
+        }
+        _filter = _sharedFilter ??
+                  (peer is null ? null : _peerFilters.GetValueOrDefault(peer.NodeId)) ?? TimelineFilter.None;
+        ShowFilterInputs();
+        NotifyFilters();
+    }
+
+    /// <summary>Without the tick a filter for all goes on in the selected conversation only.</summary>
+    partial void OnSearchAllConversationsChanged(bool value)
+    {
+        if (value || _sharedFilter is null || SelectedPeer is not { } peer)
+            return;
+        ShowFilterOf(peer);
+        _ = ReloadTimelineAsync();
+    }
+
+    /// <summary>The search box and the dates show the filter that is on.</summary>
+    private void ShowFilterInputs()
+    {
+        SearchText = _filter.Search ?? "";
+        RangeFrom = _filter.From;
+        RangeTo = _filter.To;
         RangeError = "";
-        _activeRange = null;
-        NotifyFilters();
-        RangeCleared?.Invoke(this, EventArgs.Empty);
+        RangeShown?.Invoke(this, EventArgs.Empty);
     }
 
-    private void ResetFilters()
+    /// <summary>Adds a message that was just sent or received, or counts it when the filter hides it.</summary>
+    private void AddLiveMessage(ChatMessage message)
     {
-        ResetSearch();
-        ResetRange();
+        if (_messageIndex.ContainsKey(message.Id) || _filter.Contains(message.TimestampUtc) &&
+            (_filter.Search is not { } text || message.Text.Contains(text, StringComparison.OrdinalIgnoreCase)))
+            AddOrUpdateMessage(message);
+        else
+            HiddenNew++;
+    }
+
+    /// <summary>The same for a file. A search looks at messages only, so it hides every file.</summary>
+    private void AddLiveTransfer(TransferViewModel transfer)
+    {
+        if (!HasActiveSearch && _filter.Contains(transfer.Timestamp))
+            AddTransferToTimeline(transfer);
+        else
+            HiddenNew++;
     }
 
     /// <summary>The one way to fill the timeline: the selected peer with every filter that is on.</summary>
     private async Task ReloadTimelineAsync()
     {
         var load = ++_timelineLoad;
-        if (_activeSearch is { } text && (_searchedAll || SelectedPeer is not null))
-            await LoadSearchHitsAsync(text, _searchedAll ? null : SelectedPeer?.NodeId, load);
+        HiddenNew = 0;
+        if (_filter.Search is { } text && (_showsAllHits || SelectedPeer is not null))
+            await LoadSearchHitsAsync(text, _showsAllHits ? null : SelectedPeer?.NodeId, load);
         else if (SelectedPeer is { } peer)
             await LoadConversationAsync(peer, load);
         else
@@ -148,7 +252,7 @@ public partial class MainViewModel
     private async Task LoadSearchHitsAsync(string text, string? peerNodeId, int load)
     {
         // The limit counts from the newest hit, so with dates it would drop hits inside them.
-        var range = _activeRange;
+        var range = _filter.Range;
         var hits = await _chat.SearchMessagesAsync(text, peerNodeId, range is null ? 200 : int.MaxValue);
         if (range is { } bounds)
             hits = hits.Where(m => m.TimestampUtc >= bounds.FromUtc && m.TimestampUtc < bounds.ToUtcExclusive).ToList();

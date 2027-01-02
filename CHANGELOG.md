@@ -12,7 +12,7 @@ All notable changes to LAN Messenger are documented here. The format follows
   beside the name in the peer list. Only that somebody writes is sent, never the text, and only in a
   conversation with one recipient. Turn off your own in Settings: **Show when I'm typing**. Both computers
   need this version; with 1.1.0 everything else works as before.
-- **Fold the search away** — the arrow at the right of the conversation title hides the search row and the
+- **Fold the search away** — the raised arrow button at the right of the conversation title hides the search row and the
   From/To row, so the messages get the room. The choice counts for all peers and is kept after a restart.
   While a search or a date range is active, the folded arrow says so.
 - An empty result of a search or date range says "No messages match the filter."
@@ -23,7 +23,11 @@ All notable changes to LAN Messenger are documented here. The format follows
   scrolls only on a screen that is too low.
 - **Check now** waits up to 15 seconds instead of 5, and says in plain words when GitHub did not answer.
 - **Search and dates work together** — a message is shown only when it matches both, in whatever order they
-  were set. Both stay on when another peer is opened, until each one is ended with its own **Clear**.
+  were set. Each conversation keeps its own search and dates until they are ended with **Clear**. With
+  **Use the search and the dates for all users' conversations** ticked, below the two rows, they count everywhere; it
+  replaces the **All** box that stood beside the search only.
+- A message that is sent or received while a search or dates hide it is announced above the message box, with
+  **Show all** to clear them.
 - **From/To** filter only when **Apply** is pressed, no longer while the days are being chosen. One day alone
   works too: From shows everything since that day, To everything up to it. When From is after To, a message
   below the dates says so and the view does not change.
